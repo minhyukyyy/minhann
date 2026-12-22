@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bookmark, BookmarkCheck, Check, Layers, Volume2 } from 'lucide-react';
+import { Bookmark, BookmarkCheck, Layers, Volume2 } from 'lucide-react';
 import {
   AnalysisResult,
   AnalyzerSubTab,
@@ -11,9 +11,8 @@ import {
   WordAnalysisItem,
 } from '../types/hangul';
 import { computePartialCoverage, findArchiveDuplicate } from '../utils/archiveMatch';
-import { getColorClasses, getPosSpec } from '../utils/colorSystem';
+import { getPosSpec } from '../utils/colorSystem';
 import { speakKorean } from '../utils/tts';
-import { ColorLegend } from './ColorLegend';
 import { ParseTreeViewer } from './ParseTreeViewer';
 
 interface SentenceAnalyzerViewProps {
@@ -23,10 +22,12 @@ interface SentenceAnalyzerViewProps {
   selectedNodeId: string | null;
   onSelectMorpheme: (morpheme: Morpheme) => void;
   onSelectNode: (node: SyntaxNode) => void;
+  onClearSelection: () => void;
   onRequestSave: (draft: SaveModalDraft) => void;
   onRequestBatchSave: (drafts: SaveModalDraft[]) => void;
   onOpenExistingArchive: (item: ArchiveItem) => void;
   onAnalyzeParagraphSentence?: (text: string) => void;
+  onSubTabChange?: (tab: AnalyzerSubTab) => void;
 }
 
 export function SentenceAnalyzerView({
@@ -36,32 +37,20 @@ export function SentenceAnalyzerView({
   selectedNodeId,
   onSelectMorpheme,
   onSelectNode,
+  onClearSelection,
   onRequestSave,
   onRequestBatchSave,
   onOpenExistingArchive,
   onAnalyzeParagraphSentence,
+  onSubTabChange,
 }: SentenceAnalyzerViewProps) {
   const [subTab, setSubTab] = useState<AnalyzerSubTab>('overview');
   useEffect(() => {
     setSubTab('overview');
+    onSubTabChange?.('overview');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result.id]);
   const sentence = result.sentence!;
-
-  // Group morphemes by surface word for clean visual clustering
-  const groupedSurfaceWords = useMemo(() => {
-    const map = new Map<number, { surfaceWord: string; morphemes: Morpheme[] }>();
-    for (const m of sentence.morphemes) {
-      const existing = map.get(m.surfaceIndex);
-      if (existing) {
-        existing.morphemes.push(m);
-      } else {
-        map.set(m.surfaceIndex, { surfaceWord: m.surfaceWord, morphemes: [m] });
-      }
-    }
-    return Array.from(map.entries())
-      .sort((a, b) => a[0] - b[0])
-      .map(([, val]) => val);
-  }, [sentence.morphemes]);
 
   // Highlight morphemes belonging to the selected syntax node
   const highlightedMorphemeIds = useMemo(() => {
@@ -91,24 +80,6 @@ export function SentenceAnalyzerView({
     result.vocabularyList,
     result.grammarList
   );
-
-  // Determine which morpheme chips already exist in Archive for instant visual scan
-  const savedMorphemeIds = useMemo(() => {
-    const set = new Set<string>();
-    for (const m of sentence.morphemes) {
-      const cat = m.pos === 'ending' || m.pos === 'particle' ? 'grammar' : 'vocabulary';
-      const dup = findArchiveDuplicate(archive, {
-        category: cat,
-        dictionaryForm: m.baseForm || m.text,
-        korean: m.text,
-        meaningVi: m.meaningVi,
-      });
-      if (dup.state === 'exact') {
-        set.add(m.id);
-      }
-    }
-    return set;
-  }, [archive, sentence.morphemes]);
 
   // Build deduplicated list of unsaved vocabulary + grammar drafts for 1-click batch save
   const unsavedBatchDrafts = useMemo<SaveModalDraft[]>(() => {
@@ -251,40 +222,39 @@ export function SentenceAnalyzerView({
     <div className="space-y-5">
       {/* Spellcheck warning if detected */}
       {result.spellCheck?.hasIssue && (
-        <div className="rounded-lg border border-[#D97706]/30 bg-[#D97706]/5 p-4 text-sm dark:border-[#FBBF24]/30 dark:bg-[#D97706]/10">
-          <div className="font-semibold text-[#B45309] dark:text-[#FCD34D]">
+        <div className="rounded-3xl border border-[#EAAF3E]/45 bg-[#FFDB7B]/30 p-4 text-sm dark:border-[#FFDB7B]/35 dark:bg-[#EAAF3E]/18">
+          <div className="font-extrabold text-[#734A08] dark:text-[#FFE099]">
             Phát hiện có thể có lỗi chính tả / gõ phím
           </div>
           <div className="mt-1 grid gap-2 sm:grid-cols-2">
             <div>
-              <span className="text-xs text-[#525B6B] dark:text-[#94A3B8]">Nội dung gốc:</span>
-              <p className="font-korean text-[#111827] dark:text-[#F3F4F6]">
+              <span className="text-xs font-semibold text-[#735343] dark:text-[#D8BFA9]">Nội dung gốc:</span>
+              <p className="font-korean font-semibold text-[#4E3629] dark:text-[#FDF3E7]">
                 {result.spellCheck.original}
               </p>
             </div>
             <div>
-              <span className="text-xs text-[#525B6B] dark:text-[#94A3B8]">Đề xuất sửa:</span>
-              <p className="font-korean font-medium text-[#15803D] dark:text-[#86EFAC]">
+              <span className="text-xs font-semibold text-[#735343] dark:text-[#D8BFA9]">Đề xuất sửa:</span>
+              <p className="font-korean font-bold text-[#43561C] dark:text-[#D4E69E]">
                 {result.spellCheck.suggested}
               </p>
             </div>
           </div>
-          <p className="mt-1.5 text-xs text-[#525B6B] dark:text-[#CBD5E1]">
+          <p className="mt-1.5 text-xs text-[#6B4F3E] dark:text-[#E8D4C2]">
             {result.spellCheck.explanationVi}
           </p>
         </div>
       )}
 
       {/* Sentence Summary Card */}
-      <div className="rounded-xl border border-[#E2E6EC] bg-[#FFFFFF] p-5 sm:p-6 dark:border-[#243044] dark:bg-[#131A26]">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-5 shadow-[0_8px_28px_-12px_rgba(170,105,91,0.16)] sm:p-6 dark:border-[#523E33] dark:bg-[#2E231D]">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#525B6B] dark:text-[#94A3B8]">
-              <span className="font-medium text-[#1E3A8A] dark:text-[#60A5FA]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#735343] dark:text-[#D8BFA9]">
+              <span className="rounded-full bg-[#FEE8DD] px-2.5 py-0.5 font-extrabold text-[#B84A24] dark:bg-[#3A2C24] dark:text-[#FFB76D]">
                 {result.contentTypeLabelVi}
               </span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">TOPIK {sentence.topikLevel}</span>
+              <span className="tabular-nums font-bold">TOPIK {sentence.topikLevel}</span>
               {sentence.politenessLevelVi && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -298,51 +268,46 @@ export function SentenceAnalyzerView({
               {partialCoverage.totalDetected > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
-                  <span className="tabular-nums">
+                  <span className="tabular-nums font-bold text-[#43561C] dark:text-[#D4E69E]">
                     Đã lưu {partialCoverage.totalSaved}/{partialCoverage.totalDetected} thành phần
                   </span>
                 </>
               )}
             </div>
 
-            <h2 className="font-korean mt-2.5 text-2xl font-semibold leading-snug text-[#111827] sm:text-3xl dark:text-[#F3F4F6]">
+            <h2 className="font-korean mt-3 text-2xl font-bold leading-snug text-[#4E3629] sm:text-3xl dark:text-[#FDF3E7]">
               {sentence.original}
             </h2>
 
-            <p className="mt-2.5 text-base font-medium text-[#111827] sm:text-lg dark:text-[#E2E8F0]">
+            <p className="mt-2.5 text-base font-extrabold text-[#4E3629] sm:text-lg dark:text-[#F6E9DC]">
               {sentence.naturalTranslationVi}
             </p>
-            <p className="mt-1 text-xs text-[#525B6B] dark:text-[#94A3B8]">
+            <p className="mt-1 text-xs font-medium text-[#735343] dark:text-[#D8BFA9]">
               Sát nghĩa: {sentence.literalTranslationVi}
             </p>
 
-            <div className="mt-3 flex flex-col gap-0.5 font-mono text-xs text-[#525B6B] dark:text-[#94A3B8]">
-              <span>{sentence.romanization}</span>
-              <span className="font-korean">Phát âm: [{sentence.actualPronunciation}]</span>
-            </div>
+            {sentence.actualPronunciation && (
+              <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-[#C8E4E8]/35 px-3.5 py-1 text-xs font-semibold text-[#315462] dark:bg-[#6C909E]/20 dark:text-[#C8E4E8]">
+                <span className="font-sans font-bold">Cách đọc nối âm:</span>
+                <span className="font-korean font-bold">[{sentence.actualPronunciation}]</span>
+              </div>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
             <button
               type="button"
               onClick={() => speakKorean(sentence.original, 'normal')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E6EC] px-3 py-2 text-xs font-medium text-[#374151] transition-colors hover:bg-[#F3F4F6] whitespace-nowrap shrink-0 dark:border-[#243044] dark:text-[#CBD5E1] dark:hover:bg-[#1E293B]"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#EBD8C3] bg-[#F9E5CC]/45 px-3.5 py-2 text-xs font-bold text-[#5C412E] transition-colors hover:bg-[#F9E5CC]/85 whitespace-nowrap shrink-0 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2] dark:hover:bg-[#523E33]"
             >
-              <Volume2 className="h-3.5 w-3.5" />
+              <Volume2 className="h-3.5 w-3.5 text-[#AA695B] dark:text-[#FFB76D]" />
               Nghe câu
-            </button>
-            <button
-              type="button"
-              onClick={() => speakKorean(sentence.original, 'slow')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E6EC] px-3 py-2 text-xs font-medium text-[#374151] transition-colors hover:bg-[#F3F4F6] whitespace-nowrap shrink-0 dark:border-[#243044] dark:text-[#CBD5E1] dark:hover:bg-[#1E293B]"
-            >
-              Nghe chậm
             </button>
             {unsavedBatchDrafts.length > 0 && (
               <button
                 type="button"
                 onClick={() => onRequestBatchSave(unsavedBatchDrafts)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#1E3A8A]/35 bg-[#1E3A8A]/5 px-3 py-2 text-xs font-medium text-[#1E3A8A] transition-colors hover:bg-[#1E3A8A]/10 whitespace-nowrap shrink-0 dark:border-[#60A5FA]/40 dark:bg-[#1E3A8A]/20 dark:text-[#93C5FD]"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#F97940]/45 bg-[#FEE8DD]/80 px-3.5 py-2 text-xs font-extrabold text-[#B84A24] transition-colors hover:bg-[#FBC9AE]/70 whitespace-nowrap shrink-0 dark:border-[#FFB76D]/45 dark:bg-[#3A2C24] dark:text-[#FFB76D] dark:hover:bg-[#523E33]"
               >
                 <Layers className="h-3.5 w-3.5" />
                 Lưu nhanh ({unsavedBatchDrafts.length})
@@ -352,7 +317,7 @@ export function SentenceAnalyzerView({
               <button
                 type="button"
                 onClick={() => onOpenExistingArchive(sentenceDupStatus.existing)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#16A34A]/35 bg-[#16A34A]/10 px-3.5 py-2 text-xs font-medium text-[#15803D] transition-colors hover:bg-[#16A34A]/15 whitespace-nowrap shrink-0 dark:border-[#4ADE80]/40 dark:bg-[#16A34A]/20 dark:text-[#86EFAC]"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#9FAF64]/55 bg-[#B2D0B5]/45 px-4 py-2 text-xs font-extrabold text-[#315236] transition-colors hover:bg-[#B2D0B5]/65 whitespace-nowrap shrink-0 dark:border-[#B2D0B5]/50 dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]"
               >
                 <BookmarkCheck className="h-3.5 w-3.5" />
                 Đã lưu câu
@@ -361,7 +326,7 @@ export function SentenceAnalyzerView({
               <button
                 type="button"
                 onClick={handleSaveSentence}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 dark:bg-[#2563EB] dark:hover:bg-[#3B82F6]"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#DD5A28] px-4 py-2 text-xs font-extrabold text-white shadow-[0_4px_14px_-4px_rgba(221,90,40,0.45)] transition-colors hover:bg-[#C74B1C] whitespace-nowrap shrink-0 dark:bg-[#FFB76D] dark:text-[#2E1E14] dark:hover:bg-[#FFC785]"
               >
                 <Bookmark className="h-3.5 w-3.5" />
                 Lưu toàn câu
@@ -369,92 +334,38 @@ export function SentenceAnalyzerView({
             )}
           </div>
         </div>
-
-        {/* Interactive Morpheme Ribbon (Always visible for instant clicking) */}
-        <div className="mt-5 border-t border-[#E2E6EC] pt-4 dark:border-[#243044]">
-          <div className="mb-2 text-xs font-medium text-[#525B6B] dark:text-[#94A3B8]">
-            Nhấp vào từng hình vị để xem giải thích sâu và lưu kiến thức riêng lẻ:
-          </div>
-          <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
-            {groupedSurfaceWords.map((group, gIdx) => (
-              <div key={`${group.surfaceWord}-${gIdx}`} className="flex flex-col gap-1">
-                <div className="flex flex-wrap items-center gap-1">
-                  {group.morphemes.map((m) => {
-                    const spec = getPosSpec(m.pos);
-                    const colorCls = getColorClasses(spec);
-                    const isActive = highlightedMorphemeIds.has(m.id);
-                    const isSaved = savedMorphemeIds.has(m.id);
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => onSelectMorpheme(m)}
-                        title={`${m.posLabelVi} (${m.posLabelEn}) — ${m.meaningVi}${isSaved ? ' · Đã có trong Lưu trữ' : ''}`}
-                        className={`group relative flex flex-col items-center rounded-lg border px-2.5 py-1.5 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] ${colorCls} ${
-                          isActive
-                            ? 'ring-2 ring-[#1E3A8A] shadow-sm -translate-y-0.5 dark:ring-[#60A5FA]'
-                            : isSaved
-                              ? 'ring-1 ring-[#16A34A]/60 dark:ring-[#4ADE80]/60'
-                              : 'hover:shadow-sm'
-                        }`}
-                      >
-                        {isSaved && (
-                          <span
-                            aria-label="Đã lưu"
-                            className="absolute -top-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#16A34A] text-white shadow-xs dark:bg-[#22C55E]"
-                          >
-                            <Check className="h-2.5 w-2.5 stroke-[3]" />
-                          </span>
-                        )}
-                        <span className="font-korean text-lg font-semibold leading-tight text-[#111827] dark:text-[#F8FAFC]">
-                          {m.text}
-                        </span>
-                        <span className="mt-0.5 font-mono text-[10px] font-semibold tracking-tight opacity-90">
-                          {spec.shortCode}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                <span className="text-center text-[10px] text-[#64748B] dark:text-[#94A3B8]">
-                  {group.surfaceWord}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
       </div>
 
       {/* Ambiguity or Confidence disclosure */}
       {result.ambiguities && result.ambiguities.length > 0 && (
-        <div className="rounded-lg border border-[#64748B]/25 bg-[#F8F9FB] p-4 text-xs dark:border-[#334155] dark:bg-[#0F172A]">
-          <div className="font-semibold text-[#111827] dark:text-[#F3F4F6]">
+        <div className="rounded-2xl border border-[#D8B69B]/60 bg-[#F9E5CC]/45 p-4 text-xs dark:border-[#523E33] dark:bg-[#3A2C24]">
+          <div className="font-extrabold text-[#4E3629] dark:text-[#FDF3E7]">
             Các cách hiểu có thể xảy ra (nội dung có tính mơ hồ)
           </div>
-          <ul className="mt-2 space-y-1.5 text-[#374151] dark:text-[#CBD5E1]">
+          <ul className="mt-2 space-y-1.5 text-[#6B4F3E] dark:text-[#E8D4C2]">
             {result.ambiguities.map((amb, idx) => (
               <li key={idx}>
-                <strong className="font-medium">{amb.interpretationVi}</strong> — {amb.reasonVi}
+                <strong className="font-bold">{amb.interpretationVi}</strong> — {amb.reasonVi}
               </li>
             ))}
           </ul>
         </div>
       )}
 
-      {/* Paragraph breakdown if input was a multi-sentence paragraph */}
+      {/* Paragraph breakdown */}
       {result.paragraphSentences && result.paragraphSentences.length > 1 && (
-        <div className="rounded-xl border border-[#E2E6EC] bg-[#FFFFFF] p-4 dark:border-[#243044] dark:bg-[#131A26]">
-          <h3 className="text-sm font-semibold text-[#111827] dark:text-[#F3F4F6]">
+        <div className="rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-5 shadow-[0_6px_24px_-10px_rgba(170,105,91,0.14)] dark:border-[#523E33] dark:bg-[#2E231D]">
+          <h3 className="text-sm font-extrabold text-[#4E3629] dark:text-[#FDF3E7]">
             Các câu trong đoạn văn ({result.paragraphSentences.length} câu)
           </h3>
-          <div className="mt-3 divide-y divide-[#E2E6EC] dark:divide-[#243044]">
+          <div className="mt-3 divide-y divide-dashed divide-[#EBD8C3] dark:divide-[#523E33]">
             {result.paragraphSentences.map((ps, idx) => (
               <div key={idx} className="flex flex-wrap items-start justify-between gap-3 py-2.5">
                 <div className="min-w-0 flex-1">
-                  <div className="font-korean text-sm font-medium text-[#111827] dark:text-[#F3F4F6]">
+                  <div className="font-korean text-sm font-bold text-[#4E3629] dark:text-[#FDF3E7]">
                     {ps.original}
                   </div>
-                  <div className="mt-0.5 text-xs text-[#525B6B] dark:text-[#94A3B8]">
+                  <div className="mt-0.5 text-xs text-[#735343] dark:text-[#D8BFA9]">
                     {ps.translationVi}
                   </div>
                 </div>
@@ -462,7 +373,7 @@ export function SentenceAnalyzerView({
                   <button
                     type="button"
                     onClick={() => onAnalyzeParagraphSentence(ps.original)}
-                    className="rounded-md border border-[#E2E6EC] px-2.5 py-1 text-xs font-medium text-[#1E3A8A] hover:bg-[#F3F4F6] whitespace-nowrap shrink-0 dark:border-[#243044] dark:text-[#60A5FA] dark:hover:bg-[#1E293B]"
+                    className="rounded-full border border-[#EBD8C3] bg-[#FEE8DD]/60 px-3 py-1.5 text-xs font-bold text-[#B84A24] hover:bg-[#FBC9AE]/70 whitespace-nowrap shrink-0 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#FFB76D]"
                   >
                     Phân tích câu này
                   </button>
@@ -473,14 +384,11 @@ export function SentenceAnalyzerView({
         </div>
       )}
 
-      {/* Collapsible Dual Color Legend */}
-      <ColorLegend />
-
-      {/* 4 View Switcher Tabs */}
+      {/* Pill View Switcher Tabs */}
       <div
         role="tablist"
         aria-label="Chế độ xem phân tích câu"
-        className="flex flex-wrap items-center gap-1 rounded-lg bg-[#E9EDF2] p-1 dark:bg-[#131A26]"
+        className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-3xl border border-[#EBD8C3] bg-[#F9E5CC]/55 p-1 sm:rounded-full dark:border-[#523E33] dark:bg-[#2E231D]"
       >
         {tabs.map((tab) => {
           const active = subTab === tab.id;
@@ -490,11 +398,14 @@ export function SentenceAnalyzerView({
               type="button"
               role="tab"
               aria-selected={active}
-              onClick={() => setSubTab(tab.id)}
-              className={`rounded-md px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              onClick={() => {
+                setSubTab(tab.id);
+                onSubTabChange?.(tab.id);
+              }}
+              className={`rounded-full px-4 py-1.5 text-xs font-bold transition-all whitespace-nowrap shrink-0 ${
                 active
-                  ? 'bg-[#FFFFFF] text-[#111827] shadow-sm dark:bg-[#1E293B] dark:text-[#F3F4F6]'
-                  : 'text-[#525B6B] hover:text-[#111827] dark:text-[#94A3B8] dark:hover:text-[#F3F4F6]'
+                  ? 'bg-[#FFFFFF] text-[#B84A24] shadow-[0_2px_8px_-2px_rgba(170,105,91,0.2)] dark:bg-[#523E33] dark:text-[#FFB76D]'
+                  : 'text-[#735343] hover:text-[#4E3629] dark:text-[#D8BFA9] dark:hover:text-[#FDF3E7]'
               }`}
             >
               {tab.label}
@@ -507,29 +418,39 @@ export function SentenceAnalyzerView({
       {subTab === 'overview' && (
         <div className="space-y-6">
           {sentence.notesVi && (
-            <div className="rounded-xl border border-[#E2E6EC] bg-[#FFFFFF] p-5 text-sm leading-relaxed text-[#374151] dark:border-[#243044] dark:bg-[#131A26] dark:text-[#CBD5E1]">
-              <h3 className="mb-1.5 text-sm font-semibold text-[#111827] dark:text-[#F3F4F6]">
+            <div className="rounded-3xl border border-[#EBD8C3] bg-[#FEE8DD]/45 p-5 text-sm leading-relaxed text-[#5C412E] dark:border-[#523E33] dark:bg-[#3A2C24]/75 dark:text-[#E8D4C2]">
+              <h3 className="mb-1.5 text-sm font-extrabold text-[#4E3629] dark:text-[#FDF3E7]">
                 Ghi chú ngôn ngữ học
               </h3>
               <p>{sentence.notesVi}</p>
             </div>
           )}
 
-          {/* Full Parse Tree */}
+          {/* Full Curved Parse Tree (Mirinae-style) */}
           <ParseTreeViewer
+            morphemes={sentence.morphemes}
             root={sentence.parseTree}
+            vocabularyList={result.vocabularyList}
+            grammarList={result.grammarList}
+            sentenceOriginal={sentence.original}
+            sentenceTranslationVi={sentence.naturalTranslationVi}
+            archive={archive}
             selectedNodeId={selectedNodeId}
             selectedMorphemeId={selectedMorphemeId}
             onSelectNode={onSelectNode}
+            onSelectMorpheme={onSelectMorpheme}
+            onClearSelection={onClearSelection}
+            onRequestSave={onRequestSave}
+            onOpenExistingArchive={onOpenExistingArchive}
           />
 
           {/* Detected Vocabulary Highlights */}
           {result.vocabularyList.length > 0 && (
             <div>
-              <h3 className="mb-3 text-sm font-semibold text-[#111827] dark:text-[#F3F4F6]">
+              <h3 className="mb-3 px-1 text-sm font-extrabold text-[#4E3629] dark:text-[#FDF3E7]">
                 Từ vựng nổi bật trong câu
               </h3>
-              <div className="grid gap-3 md:grid-cols-2">
+              <div className="grid gap-3.5 md:grid-cols-2">
                 {result.vocabularyList.map((w) => {
                   const dup = findArchiveDuplicate(archive, {
                     category: 'vocabulary',
@@ -540,20 +461,17 @@ export function SentenceAnalyzerView({
                   return (
                     <div
                       key={w.id}
-                      className="flex flex-col justify-between rounded-xl border border-[#E2E6EC] bg-[#FFFFFF] p-4 dark:border-[#243044] dark:bg-[#131A26]"
+                      className="flex flex-col justify-between rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-4.5 shadow-[0_4px_18px_-10px_rgba(170,105,91,0.16)] dark:border-[#523E33] dark:bg-[#2E231D]"
                     >
                       <div>
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <div className="flex items-baseline gap-2">
-                              <span className="font-korean text-lg font-semibold text-[#111827] dark:text-[#F3F4F6]">
+                              <span className="font-korean text-lg font-bold text-[#4E3629] dark:text-[#FDF3E7]">
                                 {w.dictionaryForm}
                               </span>
-                              <span className="font-mono text-xs text-[#525B6B] dark:text-[#94A3B8]">
-                                {w.romanization}
-                              </span>
                             </div>
-                            <div className="mt-0.5 text-xs text-[#525B6B] dark:text-[#94A3B8]">
+                            <div className="mt-0.5 text-xs font-semibold text-[#735343] dark:text-[#D8BFA9]">
                               {w.posLabelVi} · TOPIK {w.topikLevel}
                               {w.topic ? ` · ${w.topic}` : ''}
                             </div>
@@ -562,28 +480,28 @@ export function SentenceAnalyzerView({
                             type="button"
                             onClick={() => speakKorean(w.dictionaryForm, 'normal')}
                             aria-label={`Nghe phát âm ${w.dictionaryForm}`}
-                            className="rounded-md p-1.5 text-[#525B6B] hover:bg-[#F3F4F6] dark:text-[#94A3B8] dark:hover:bg-[#1E293B]"
+                            className="rounded-full bg-[#F9E5CC]/55 p-1.5 text-[#735343] hover:bg-[#FEE8DD] hover:text-[#B84A24] dark:bg-[#3A2C24] dark:text-[#D8BFA9]"
                           >
                             <Volume2 className="h-4 w-4" />
                           </button>
                         </div>
-                        <p className="mt-2 text-sm font-medium text-[#111827] dark:text-[#E2E8F0]">
+                        <p className="mt-2 text-sm font-extrabold text-[#4E3629] dark:text-[#F6E9DC]">
                           {w.meaningInContextVi || w.meaningVi}
                         </p>
-                        <p className="mt-1 text-xs leading-relaxed text-[#525B6B] dark:text-[#94A3B8]">
+                        <p className="mt-1 text-xs leading-relaxed text-[#735343] dark:text-[#D8BFA9]">
                           {w.detailedExplanationVi}
                         </p>
                       </div>
 
-                      <div className="mt-3 flex items-center justify-between border-t border-[#E2E6EC] pt-2.5 text-xs dark:border-[#243044]">
-                        <span className="text-[#64748B] dark:text-[#94A3B8]">
+                      <div className="mt-3 flex items-center justify-between border-t border-dashed border-[#EBD8C3] pt-2.5 text-xs dark:border-[#523E33]">
+                        <span className="text-[#8C6B59] dark:text-[#C9B09A]">
                           {w.hanjaOrigin ? `Hán: ${w.hanjaOrigin}` : w.wordFormation || w.meaningEn}
                         </span>
                         {dup.state === 'exact' ? (
                           <button
                             type="button"
                             onClick={() => onOpenExistingArchive(dup.existing)}
-                            className="font-medium text-[#15803D] hover:underline whitespace-nowrap shrink-0 dark:text-[#86EFAC]"
+                            className="rounded-full bg-[#B2D0B5]/45 px-3 py-1 font-bold text-[#315236] hover:bg-[#B2D0B5]/70 whitespace-nowrap shrink-0 dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]"
                           >
                             Đã lưu
                           </button>
@@ -591,7 +509,7 @@ export function SentenceAnalyzerView({
                           <button
                             type="button"
                             onClick={() => handleSaveWord(w)}
-                            className="font-medium text-[#1E3A8A] hover:underline whitespace-nowrap shrink-0 dark:text-[#60A5FA]"
+                            className="rounded-full bg-[#FEE8DD] px-3 py-1 font-bold text-[#B84A24] hover:bg-[#FBC9AE]/75 whitespace-nowrap shrink-0 dark:bg-[#3A2C24] dark:text-[#FFB76D]"
                           >
                             Lưu từ vựng
                           </button>
@@ -608,11 +526,11 @@ export function SentenceAnalyzerView({
 
       {/* Sub-Tab 2: Morpheme Table */}
       {subTab === 'words' && (
-        <div className="overflow-hidden rounded-xl border border-[#E2E6EC] bg-[#FFFFFF] dark:border-[#243044] dark:bg-[#131A26]">
+        <div className="overflow-hidden rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] shadow-[0_6px_24px_-10px_rgba(170,105,91,0.14)] dark:border-[#523E33] dark:bg-[#2E231D]">
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
-                <tr className="border-b border-[#E2E6EC] bg-[#F8F9FB] text-xs font-semibold text-[#525B6B] dark:border-[#243044] dark:bg-[#0B0F17] dark:text-[#94A3B8]">
+                <tr className="border-b border-[#EBD8C3] bg-[#F9E5CC]/45 text-xs font-extrabold text-[#5C412E] dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2]">
                   <th className="px-4 py-3">Hình vị</th>
                   <th className="px-4 py-3">Dạng gốc</th>
                   <th className="px-4 py-3">Loại từ</th>
@@ -628,41 +546,41 @@ export function SentenceAnalyzerView({
                     <tr
                       key={m.id}
                       onClick={() => onSelectMorpheme(m)}
-                      className={`cursor-pointer border-b border-[#E2E6EC] transition-colors last:border-b-0 dark:border-[#243044] ${
+                      className={`cursor-pointer border-b border-[#EBD8C3]/70 transition-colors last:border-b-0 dark:border-[#523E33]/80 ${
                         isActive
-                          ? 'bg-[#1E3A8A]/5 dark:bg-[#60A5FA]/10'
-                          : 'hover:bg-[#F8F9FB] dark:hover:bg-[#1C2536]'
+                          ? 'bg-[#FEE8DD]/70 dark:bg-[#523E33]/65'
+                          : 'hover:bg-[#F9E5CC]/25 dark:hover:bg-[#3A2C24]/60'
                       }`}
                     >
                       <td className="px-4 py-3">
-                        <span className="font-korean text-base font-semibold text-[#111827] dark:text-[#F3F4F6]">
+                        <span className="font-korean text-base font-bold text-[#4E3629] dark:text-[#FDF3E7]">
                           {m.text}
                         </span>
                         {m.isContracted && (
-                          <div className="mt-0.5 text-[11px] text-[#B45309] dark:text-[#FCD34D]">
+                          <div className="mt-0.5 text-[11px] font-semibold text-[#734A08] dark:text-[#FFE099]">
                             Co rút từ {m.surfaceWord}
                           </div>
                         )}
                       </td>
-                      <td className="font-korean px-4 py-3 text-[#374151] dark:text-[#CBD5E1]">
+                      <td className="font-korean px-4 py-3 text-[#6B4F3E] dark:text-[#E8D4C2]">
                         {m.baseForm}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2 text-xs">
                           <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-sm"
+                            className="h-2.5 w-2.5 shrink-0 rounded-full"
                             style={{ backgroundColor: spec.hex }}
                             aria-hidden="true"
                           />
-                          <span className="font-mono text-[11px] font-semibold text-[#525B6B] dark:text-[#94A3B8]">
+                          <span className="font-mono text-[11px] font-bold text-[#735343] dark:text-[#D8BFA9]">
                             {spec.shortCode}
                           </span>
-                          <span className="text-[#374151] dark:text-[#CBD5E1]">{m.posLabelVi}</span>
+                          <span className="text-[#5C412E] dark:text-[#E8D4C2]">{m.posLabelVi}</span>
                         </div>
                       </td>
                       <td className="px-4 py-3">
-                        <div className="text-[#111827] dark:text-[#F3F4F6]">{m.meaningVi}</div>
-                        <div className="text-xs text-[#525B6B] dark:text-[#94A3B8]">{m.functionVi}</div>
+                        <div className="font-bold text-[#4E3629] dark:text-[#FDF3E7]">{m.meaningVi}</div>
+                        <div className="text-xs text-[#735343] dark:text-[#D8BFA9]">{m.functionVi}</div>
                       </td>
                       <td className="px-4 py-3 text-right">
                         <button
@@ -671,7 +589,7 @@ export function SentenceAnalyzerView({
                             e.stopPropagation();
                             onSelectMorpheme(m);
                           }}
-                          className="text-xs font-medium text-[#1E3A8A] hover:underline whitespace-nowrap dark:text-[#60A5FA]"
+                          className="rounded-full bg-[#FEE8DD] px-3 py-1 text-xs font-bold text-[#B84A24] hover:bg-[#FBC9AE]/75 whitespace-nowrap dark:bg-[#3A2C24] dark:text-[#FFB76D]"
                         >
                           Chi tiết
                         </button>
@@ -685,11 +603,11 @@ export function SentenceAnalyzerView({
         </div>
       )}
 
-      {/* Sub-Tab 4: Grammar List */}
+      {/* Sub-Tab 3: Grammar List */}
       {subTab === 'grammar' && (
         <div className="grid gap-4 md:grid-cols-2">
           {result.grammarList.length === 0 ? (
-            <div className="col-span-full rounded-xl border border-[#E2E6EC] bg-[#FFFFFF] p-6 text-center text-sm text-[#525B6B] dark:border-[#243044] dark:bg-[#131A26] dark:text-[#94A3B8]">
+            <div className="col-span-full rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-6 text-center text-sm text-[#735343] dark:border-[#523E33] dark:bg-[#2E231D] dark:text-[#D8BFA9]">
               Không phát hiện mẫu ngữ pháp riêng biệt cho câu này.
             </div>
           ) : (
@@ -703,15 +621,15 @@ export function SentenceAnalyzerView({
               return (
                 <div
                   key={g.id}
-                  className="flex flex-col justify-between rounded-xl border border-[#E2E6EC] bg-[#FFFFFF] p-5 dark:border-[#243044] dark:bg-[#131A26]"
+                  className="flex flex-col justify-between rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-5 shadow-[0_6px_24px_-10px_rgba(170,105,91,0.14)] dark:border-[#523E33] dark:bg-[#2E231D]"
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="text-xs text-[#525B6B] dark:text-[#94A3B8]">
+                        <div className="text-xs font-semibold text-[#735343] dark:text-[#D8BFA9]">
                           {g.name} · TOPIK {g.topikLevel}
                         </div>
-                        <h4 className="font-korean mt-0.5 text-lg font-semibold text-[#111827] dark:text-[#F3F4F6]">
+                        <h4 className="font-korean mt-0.5 text-lg font-bold text-[#4E3629] dark:text-[#FDF3E7]">
                           {g.pattern}
                         </h4>
                       </div>
@@ -719,7 +637,7 @@ export function SentenceAnalyzerView({
                         <button
                           type="button"
                           onClick={() => onOpenExistingArchive(dup.existing)}
-                          className="text-xs font-medium text-[#15803D] hover:underline whitespace-nowrap shrink-0 dark:text-[#86EFAC]"
+                          className="rounded-full bg-[#B2D0B5]/45 px-3 py-1 text-xs font-bold text-[#315236] hover:bg-[#B2D0B5]/70 whitespace-nowrap shrink-0 dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]"
                         >
                           Đã lưu
                         </button>
@@ -727,48 +645,48 @@ export function SentenceAnalyzerView({
                         <button
                           type="button"
                           onClick={() => handleSaveGrammar(g)}
-                          className="text-xs font-medium text-[#1E3A8A] hover:underline whitespace-nowrap shrink-0 dark:text-[#60A5FA]"
+                          className="rounded-full bg-[#FEE8DD] px-3 py-1 text-xs font-bold text-[#B84A24] hover:bg-[#FBC9AE]/75 whitespace-nowrap shrink-0 dark:bg-[#3A2C24] dark:text-[#FFB76D]"
                         >
                           Lưu ngữ pháp
                         </button>
                       )}
                     </div>
 
-                    <p className="mt-2 font-mono text-xs text-[#374151] dark:text-[#CBD5E1]">
+                    <p className="mt-2 inline-block rounded-full bg-[#F9E5CC]/55 px-3 py-0.5 font-mono text-xs font-bold text-[#5C412E] dark:bg-[#3A2C24] dark:text-[#F6E2C7]">
                       {g.formula}
                     </p>
-                    <p className="mt-2 text-sm font-medium text-[#111827] dark:text-[#F3F4F6]">
+                    <p className="mt-2 text-sm font-extrabold text-[#4E3629] dark:text-[#FDF3E7]">
                       {g.meaningVi}
                     </p>
-                    <p className="mt-0.5 text-xs text-[#525B6B] dark:text-[#94A3B8]">
+                    <p className="mt-0.5 text-xs text-[#8C6B59] dark:text-[#C9B09A]">
                       EN: {g.meaningEn}
                     </p>
-                    <p className="mt-2 text-xs leading-relaxed text-[#374151] dark:text-[#CBD5E1]">
+                    <p className="mt-2 text-xs leading-relaxed text-[#6B4F3E] dark:text-[#E8D4C2]">
                       {g.usageVi}
                     </p>
-                    <p className="mt-1.5 text-xs text-[#525B6B] dark:text-[#94A3B8]">
+                    <p className="mt-1.5 text-xs text-[#735343] dark:text-[#D8BFA9]">
                       <strong>Kết hợp:</strong> {g.attachmentRulesVi}
                     </p>
 
                     {g.examples[0] && (
-                      <div className="mt-3 rounded-lg bg-[#F8F9FB] px-3 py-2 text-xs dark:bg-[#0B0F17]">
-                        <div className="font-korean font-medium text-[#111827] dark:text-[#F3F4F6]">
+                      <div className="mt-3 rounded-2xl bg-[#F9E5CC]/40 px-3.5 py-2.5 text-xs dark:bg-[#3A2C24]">
+                        <div className="font-korean font-bold text-[#4E3629] dark:text-[#FDF3E7]">
                           {g.examples[0].korean}
                         </div>
-                        <div className="mt-0.5 text-[#525B6B] dark:text-[#94A3B8]">
+                        <div className="mt-0.5 text-[#735343] dark:text-[#D8BFA9]">
                           {g.examples[0].vietnamese}
                         </div>
                       </div>
                     )}
 
                     {g.similarGrammar && g.similarGrammar.length > 0 && (
-                      <div className="mt-3 border-t border-[#E2E6EC] pt-2.5 text-xs dark:border-[#243044]">
-                        <span className="font-medium text-[#111827] dark:text-[#F3F4F6]">
+                      <div className="mt-3 border-t border-dashed border-[#EBD8C3] pt-2.5 text-xs dark:border-[#523E33]">
+                        <span className="font-extrabold text-[#4E3629] dark:text-[#FDF3E7]">
                           Tương tự:{' '}
                         </span>
                         {g.similarGrammar.map((sim, idx) => (
-                          <span key={idx} className="text-[#525B6B] dark:text-[#94A3B8]">
-                            <strong className="font-korean font-medium text-[#374151] dark:text-[#CBD5E1]">
+                          <span key={idx} className="text-[#735343] dark:text-[#D8BFA9]">
+                            <strong className="font-korean font-bold text-[#5C412E] dark:text-[#E8D4C2]">
                               {sim.pattern}
                             </strong>{' '}
                             — {sim.differenceVi}

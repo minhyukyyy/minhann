@@ -1,4 +1,5 @@
 import React from 'react';
+import { DoodleCloudRain } from './DoodleIcons';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -28,18 +29,19 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-[#F8F9FB] p-6 text-[#111827] dark:bg-[#0B0F17] dark:text-[#F3F4F6]">
-          <div className="w-full max-w-md rounded-xl border border-[#E2E6EC] bg-[#FFFFFF] p-6 text-center shadow-sm dark:border-[#243044] dark:bg-[#131A26]">
-            <h1 className="text-lg font-bold">Đã có sự cố hiển thị</h1>
-            <p className="mt-2 text-xs leading-relaxed text-[#525B6B] dark:text-[#94A3B8]">
-              Dữ liệu học tập của bạn vẫn an toàn. Hãy tải lại trang để tiếp tục.
+        <div className="pastel-paper-bg flex min-h-screen items-center justify-center p-6 text-[#4E3629] dark:text-[#FDF3E7]">
+          <div className="w-full max-w-md rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-8 text-center shadow-[0_10px_32px_-12px_rgba(170,105,91,0.2)] dark:border-[#523E33] dark:bg-[#2E231D]">
+            <DoodleCloudRain className="mx-auto mb-3 h-16 w-20" />
+            <h1 className="text-lg font-extrabold">Ôi, có chút sự cố hiển thị</h1>
+            <p className="mt-2 text-xs leading-relaxed text-[#735343] dark:text-[#D8BFA9]">
+              Dữ liệu học tập của bạn vẫn an toàn. Hãy tải lại trang để tiếp tục nhé.
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="mt-5 rounded-lg bg-[#1E3A8A] px-5 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8]"
+              className="mt-5 rounded-full bg-[#DD5A28] px-6 py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#C74B1C] dark:bg-[#FFB76D] dark:text-[#2E1E14] dark:hover:bg-[#FFC785]"
             >
-              Tải lại ứng dụng
+              Tải lại minhann
             </button>
           </div>
         </div>

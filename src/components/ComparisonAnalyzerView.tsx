@@ -42,20 +42,20 @@ export function ComparisonAnalyzerView({
 
   return (
     <div className="space-y-5">
-      <div className="rounded-xl border border-[#E2E6EC] bg-[#FFFFFF] p-6 dark:border-[#243044] dark:bg-[#131A26]">
+      <div className="rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-6 shadow-[0_6px_24px_-10px_rgba(170,105,91,0.14)] dark:border-[#523E33] dark:bg-[#2E231D]">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <div className="text-xs text-[#525B6B] dark:text-[#94A3B8]">
-              <span className="font-medium text-[#1E3A8A] dark:text-[#60A5FA]">
+            <div className="text-xs text-[#735343] dark:text-[#D8BFA9]">
+              <span className="font-extrabold text-[#B84A24] dark:text-[#FFB76D]">
                 {result.contentTypeLabelVi}
               </span>
               <span aria-hidden="true"> · </span>
-              <span className="tabular-nums">TOPIK {c.topikLevel}</span>
+              <span className="tabular-nums font-semibold">TOPIK {c.topikLevel}</span>
             </div>
-            <h2 className="font-korean mt-2 text-2xl font-bold text-[#111827] sm:text-3xl dark:text-[#F3F4F6]">
+            <h2 className="font-korean mt-2 text-2xl font-bold text-[#4E3629] sm:text-3xl dark:text-[#FDF3E7]">
               {c.title}
             </h2>
-            <p className="mt-2 text-sm leading-relaxed text-[#374151] dark:text-[#CBD5E1]">
+            <p className="mt-2 text-sm leading-relaxed text-[#6B4F3E] dark:text-[#E8D4C2]">
               {c.summaryTipVi}
             </p>
           </div>
@@ -63,7 +63,7 @@ export function ComparisonAnalyzerView({
             <button
               type="button"
               onClick={() => onOpenExistingArchive(dup.existing)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#16A34A]/35 bg-[#16A34A]/10 px-4 py-2 text-xs font-medium text-[#15803D] whitespace-nowrap dark:border-[#4ADE80]/40 dark:bg-[#16A34A]/20 dark:text-[#86EFAC]"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#9FAF64]/55 bg-[#B2D0B5]/45 px-4 py-2 text-xs font-extrabold text-[#315236] whitespace-nowrap dark:border-[#B2D0B5]/50 dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]"
             >
               <BookmarkCheck className="h-3.5 w-3.5" />
               Đã lưu bảng so sánh
@@ -72,7 +72,7 @@ export function ComparisonAnalyzerView({
             <button
               type="button"
               onClick={handleSave}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] whitespace-nowrap dark:bg-[#2563EB]"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#DD5A28] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#C74B1C] whitespace-nowrap dark:bg-[#FFB76D] dark:text-[#2E1E14]"
             >
               <Bookmark className="h-3.5 w-3.5" />
               Lưu nội dung so sánh
@@ -83,33 +83,40 @@ export function ComparisonAnalyzerView({
         {/* Item cards */}
         <div className="mt-5 grid gap-4 md:grid-cols-2">
           {c.items.map((item, idx) => (
-            <div key={idx} className="rounded-lg bg-[#F8F9FB] p-4 dark:bg-[#0B0F17]">
-              <div className="font-korean text-lg font-bold text-[#111827] dark:text-[#F3F4F6]">
+            <div
+              key={idx}
+              className={`rounded-2xl p-4 ${
+                idx % 2 === 0
+                  ? 'bg-[#FEE8DD]/55 dark:bg-[#3A2C24]'
+                  : 'bg-[#C8E4E8]/40 dark:bg-[#6C909E]/20'
+              }`}
+            >
+              <div className="font-korean text-lg font-bold text-[#4E3629] dark:text-[#FDF3E7]">
                 {item.label}
               </div>
-              <div className="mt-0.5 text-xs font-medium text-[#1E3A8A] dark:text-[#60A5FA]">
+              <div className="mt-0.5 text-xs font-bold text-[#B84A24] dark:text-[#FFB76D]">
                 {item.meaningVi}
               </div>
-              <p className="mt-2 text-xs leading-relaxed text-[#374151] dark:text-[#CBD5E1]">
+              <p className="mt-2 text-xs leading-relaxed text-[#6B4F3E] dark:text-[#E8D4C2]">
                 {item.coreNuanceVi}
               </p>
               {item.attachmentRuleVi && (
-                <p className="mt-1.5 font-mono text-[11px] text-[#525B6B] dark:text-[#94A3B8]">
+                <p className="mt-1.5 font-mono text-[11px] font-semibold text-[#735343] dark:text-[#D8BFA9]">
                   {item.attachmentRuleVi}
                 </p>
               )}
-              <div className="mt-3 space-y-1.5 border-t border-[#E2E6EC] pt-2.5 dark:border-[#243044]">
+              <div className="mt-3 space-y-1.5 border-t border-dashed border-[#D8B69B]/70 pt-2.5 dark:border-[#523E33]">
                 {item.examples.map((ex, eIdx) => (
                   <div key={eIdx} className="text-xs">
                     <button
                       type="button"
                       onClick={() => speakKorean(ex.korean, 'normal')}
-                      className="font-korean inline-flex items-center gap-1 font-medium text-[#111827] hover:underline dark:text-[#F3F4F6]"
+                      className="font-korean inline-flex items-center gap-1 font-bold text-[#4E3629] hover:underline dark:text-[#FDF3E7]"
                     >
                       {ex.korean}
-                      <Volume2 className="h-3 w-3 opacity-60" />
+                      <Volume2 className="h-3 w-3 opacity-65" />
                     </button>
-                    <div className="text-[#525B6B] dark:text-[#94A3B8]">{ex.vietnamese}</div>
+                    <div className="text-[#735343] dark:text-[#D8BFA9]">{ex.vietnamese}</div>
                   </div>
                 ))}
               </div>
@@ -119,14 +126,14 @@ export function ComparisonAnalyzerView({
       </div>
 
       {/* Comparison Matrix */}
-      <div className="overflow-hidden rounded-xl border border-[#E2E6EC] bg-[#FFFFFF] dark:border-[#243044] dark:bg-[#131A26]">
+      <div className="overflow-hidden rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] shadow-[0_6px_24px_-10px_rgba(170,105,91,0.14)] dark:border-[#523E33] dark:bg-[#2E231D]">
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-[#E2E6EC] bg-[#F8F9FB] text-xs font-semibold text-[#525B6B] dark:border-[#243044] dark:bg-[#0B0F17] dark:text-[#94A3B8]">
+              <tr className="border-b border-[#EBD8C3] bg-[#F9E5CC]/45 text-xs font-extrabold text-[#5C412E] dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2]">
                 <th className="px-5 py-3">Tiêu chí so sánh</th>
                 {c.items.map((it, i) => (
-                  <th key={i} className="font-korean px-5 py-3 text-[#111827] dark:text-[#F3F4F6]">
+                  <th key={i} className="font-korean px-5 py-3 text-[#4E3629] dark:text-[#FDF3E7]">
                     {it.label}
                   </th>
                 ))}
@@ -136,13 +143,13 @@ export function ComparisonAnalyzerView({
               {c.comparisonTable.map((row, rIdx) => (
                 <tr
                   key={rIdx}
-                  className="border-b border-[#E2E6EC] last:border-b-0 dark:border-[#243044]"
+                  className="border-b border-[#EBD8C3]/70 last:border-b-0 dark:border-[#523E33]/80"
                 >
-                  <td className="px-5 py-3 font-medium text-[#111827] dark:text-[#F3F4F6]">
+                  <td className="px-5 py-3 font-bold text-[#4E3629] dark:text-[#FDF3E7]">
                     {row.aspect}
                   </td>
                   {row.items.map((cell, cIdx) => (
-                    <td key={cIdx} className="px-5 py-3 text-xs text-[#374151] dark:text-[#CBD5E1]">
+                    <td key={cIdx} className="px-5 py-3 text-xs text-[#6B4F3E] dark:text-[#E8D4C2]">
                       {cell}
                     </td>
                   ))}

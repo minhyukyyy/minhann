@@ -641,9 +641,12 @@ export const SEED_WORD_ANALYSIS: AnalysisResult = {
     pos: 'verb',
     posLabelVi: 'Động từ',
     meaningVi: 'Học, học tập, nghiên cứu',
+    meaningInContextVi:
+      'Thường mang nghĩa chủ động ngồi học, ôn luyện hoặc tự nghiên cứu (khác với 배우다 nhấn mạnh học từ ai đó chỉ dạy).',
+    otherMeaningsVi: ['Ôn bài / ôn thi', 'Tự nghiên cứu', 'Tìm hiểu sâu'],
     meaningEn: 'to study, to learn',
     detailedExplanationVi:
-      '공부하다 là động từ hành động ghép giữa danh từ Hán-Hàn 공부 (工夫) và 하다. Có thể dùng độc lập ("공부해요") hoặc kèm tân ngữ ("한국어를 공부해요").',
+      '공부하다 là động từ hành động ghép từ danh từ Hán-Hàn 공부 (工夫) và động từ 하다 (làm). Có thể đứng độc lập ("오늘 공부해요.") hoặc đi kèm tân ngữ với trợ từ 을/를 ("한국어를 공부해요."). Khi muốn nói học về một môn cụ thể, chỉ cần ghép trực tiếp danh từ đứng trước 공부하다 (VD: 시험 공부하다).',
     wordFormation: '공부 (danh từ: sự học tập) + 하다 (động từ: làm)',
     hanjaOrigin: '工夫 (Công phu — dành thời gian và công sức rèn luyện)',
     conjugations: [
@@ -697,14 +700,15 @@ export const SEED_GRAMMAR_ANALYSIS: AnalysisResult = {
     formula: 'V + -(으)ㄹ 수 있다 / 없다',
     meaningVi: 'Có thể (làm gì đó) / Không thể',
     meaningEn: 'can / be able to',
-    usageVi: 'Dùng để nói về năng lực cá nhân hoặc khả năng/tình huống cho phép thực hiện một hành động.',
+    usageVi: 'Dùng để diễn tả năng lực bản thân (biết/có khả năng làm) hoặc điều kiện tình huống khách quan cho phép một hành động xảy ra.',
     attachmentRulesVi:
-      'Thân động từ có patchim (trừ ㄹ) gắn -을 수 있다 (먹다 → 먹을 수 있다). Không patchim hoặc kết thúc bằng ㄹ gắn -ㄹ 수 있다 (가다 → 갈 수 있다, 만들다 → 만들 수 있다).',
-    conjugationNotesVi: 'Dạng phủ định: -(으)ㄹ 수 없다. Quá khứ: -(으)ㄹ 수 있었어요.',
-    nuanceVi: 'Khách quan, lịch sự, dùng được cho cả kỹ năng lẫn khả năng xảy ra do hoàn cảnh.',
-    spokenUsageVi: 'Trong văn nói thường lược trợ từ hoặc nói nhanh thành -(으)ㄹ 수 있어요 / -(으)ㄹ 순 없어요.',
-    writtenUsageVi: 'Văn viết trang trọng dùng -(으)ㄹ 수 있다 / -(으)ㄹ 수 있습니다.',
-    commonMistakesVi: 'Không gắn trực tiếp với danh từ; cần biến đổi thành động từ trước (예: 운전 → 운전할 수 있다). Chú ý bất quy tắc ㄷ (듣다 → 들을 수 있다).',
+      'Thân động từ có patchim (trừ ㄹ) gắn -을 수 있다 (먹다 → 먹을 수 있다). Thân động từ không có patchim hoặc kết thúc bằng ㄹ thì gắn -ㄹ 수 있다 (가다 → 갈 수 있다, 만들다 → 만들 수 있다).',
+    conjugationNotesVi: 'Phủ định: -(으)ㄹ 수 없다 (không thể). Quá khứ: -(으)ㄹ 수 있었어요 / 없었어요. Nghi vấn: -(으)ㄹ 수 있어요?',
+    nuanceVi: 'Khách quan, lịch sự, dùng được cho cả năng lực cá nhân lẫn khả năng xảy ra do hoàn cảnh bên ngoài.',
+    spokenUsageVi: 'Trong văn nói thường rút gọn trợ từ thành -(으)ㄹ 수 있어요 hoặc nhấn mạnh phủ định -(으)ㄹ 순 없어요.',
+    writtenUsageVi: 'Văn viết, thông báo và báo chí trang trọng dùng -(으)ㄹ 수 있다 / -(으)ㄹ 수 있습니다.',
+    specialCasesVi: 'Động từ bất quy tắc ㄷ đổi thành ㄹ trước -을 (듣다 → 들을 수 있다, 걷다 → 걸을 수 있다); bất quy tắc ㅂ đổi thành 우 (돕다 → 도울 수 있다).',
+    commonMistakesVi: 'Không gắn trực tiếp với danh từ — cần đổi thành động từ trước (운전 → 운전할 수 있다). Phân biệt rõ với -(으)ㄹ 줄 알다 (chỉ kỹ năng đã học, không dùng cho hoàn cảnh).',
     examples: [
       {
         korean: '한국어를 조금 읽을 수 있어요.',

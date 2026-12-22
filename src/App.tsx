@@ -3,6 +3,7 @@ import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebas
 import {
   ActiveTab,
   AnalysisResult,
+  AnalyzerSubTab,
   ArchiveItem,
   Morpheme,
   ReviewAttempt,
@@ -56,6 +57,8 @@ import { EditArchiveModal } from './components/EditArchiveModal';
 import { ArchiveView } from './components/ArchiveView';
 import { ReviewView } from './components/ReviewView';
 import { DataPrivacyModal } from './components/DataPrivacyModal';
+import { HelpModal } from './components/HelpModal';
+import { DoodleWavyDivider } from './components/DoodleIcons';
 
 function readInitialTheme(): ThemeMode {
   if (typeof window === 'undefined') return 'light';
@@ -90,6 +93,7 @@ export default function App() {
 
   const [selectedMorpheme, setSelectedMorpheme] = useState<Morpheme | null>(null);
   const [selectedNode, setSelectedNode] = useState<SyntaxNode | null>(null);
+  const [sentenceSubTab, setSentenceSubTab] = useState<AnalyzerSubTab>('overview');
 
   const [archive, setArchive] = useState<ArchiveItem[]>([]);
   const [streak, setStreak] = useState<StreakState>(() => loadLocalStreakState());
@@ -98,6 +102,7 @@ export default function App() {
   const [batchDrafts, setBatchDrafts] = useState<SaveModalDraft[] | null>(null);
   const [editingItem, setEditingItem] = useState<ArchiveItem | null>(null);
   const [showDataModal, setShowDataModal] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // Firebase Auth & Cloud Sync state
@@ -240,6 +245,8 @@ export default function App() {
         setSaveDraft(null);
       } else if (showDataModal) {
         setShowDataModal(false);
+      } else if (showHelp) {
+        setShowHelp(false);
       } else if (selectedMorpheme || selectedNode) {
         setSelectedMorpheme(null);
         setSelectedNode(null);
@@ -247,7 +254,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editingItem, batchDrafts, saveDraft, showDataModal, selectedMorpheme, selectedNode]);
+  }, [editingItem, batchDrafts, saveDraft, showDataModal, showHelp, selectedMorpheme, selectedNode]);
 
   const dueCount = useMemo(
     () => archive.filter((item) => isDueForReview(item)).length,
@@ -625,7 +632,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F9FB] text-[#111827] dark:bg-[#0B0F17] dark:text-[#F3F4F6]">
+    <div className="pastel-paper-bg min-h-screen text-[#4E3629] dark:text-[#FDF3E7]">
       <Header
         activeTab={activeTab}
         onSelectTab={(tab) => {
@@ -639,8 +646,7 @@ export default function App() {
           }
         }}
         dueCount={dueCount}
-        theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        onOpenHelp={() => setShowHelp(true)}
         onOpenDataModal={() => setShowDataModal(true)}
         user={user}
         onSignIn={() => void handleSignIn()}
@@ -677,10 +683,15 @@ export default function App() {
                       setSelectedNode(n);
                       setSelectedMorpheme(null);
                     }}
+                    onClearSelection={() => {
+                      setSelectedMorpheme(null);
+                      setSelectedNode(null);
+                    }}
                     onRequestSave={setSaveDraft}
                     onRequestBatchSave={setBatchDrafts}
                     onOpenExistingArchive={handleOpenExistingArchive}
                     onAnalyzeParagraphSentence={(txt) => void handleAnalyze(txt)}
+                    onSubTabChange={setSentenceSubTab}
                   />
                 ) : analysisResult.wordDetail ? (
                   <WordAnalyzerView
@@ -705,10 +716,11 @@ export default function App() {
                     onOpenExistingArchive={handleOpenExistingArchive}
                   />
                 ) : (
-                  <div className="rounded-xl border border-[#E2E6EC] bg-[#FFFFFF] p-6 text-sm leading-relaxed text-[#374151] dark:border-[#243044] dark:bg-[#131A26] dark:text-[#CBD5E1]">
-                    <div className="mb-2 text-xs font-medium text-[#1E3A8A] dark:text-[#60A5FA]">
+                  <div className="rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-6 text-sm leading-relaxed text-[#6B4F3E] shadow-[0_6px_24px_-10px_rgba(170,105,91,0.14)] dark:border-[#523E33] dark:bg-[#2E231D] dark:text-[#E8D4C2]">
+                    <div className="mb-1.5 text-xs font-bold text-[#B84A24] dark:text-[#FFB76D]">
                       {analysisResult.contentTypeLabelVi}
                     </div>
+                    <DoodleWavyDivider className="mb-3 h-2.5 w-28 text-[#EABD86]" />
                     <p>{analysisResult.generalExplanationVi || 'Chưa có giải thích chi tiết.'}</p>
                   </div>
                 )}
@@ -742,26 +754,28 @@ export default function App() {
         )}
       </main>
 
-      {/* Interactive Detail Inspector Drawer */}
-      <InspectorDrawer
-        morpheme={selectedMorpheme}
-        syntaxNode={selectedNode}
-        sentenceContext={
-          analysisResult?.sentence
-            ? {
-                original: analysisResult.sentence.original,
-                translationVi: analysisResult.sentence.naturalTranslationVi,
-              }
-            : undefined
-        }
-        archive={archive}
-        onClose={() => {
-          setSelectedMorpheme(null);
-          setSelectedNode(null);
-        }}
-        onRequestSave={setSaveDraft}
-        onOpenExistingArchive={handleOpenExistingArchive}
-      />
+      {/* Interactive Detail Inspector Drawer (shown only for Word Table sub-tab; Tree View uses embedded detail panel) */}
+      {sentenceSubTab === 'words' && (
+        <InspectorDrawer
+          morpheme={selectedMorpheme}
+          syntaxNode={selectedNode}
+          sentenceContext={
+            analysisResult?.sentence
+              ? {
+                  original: analysisResult.sentence.original,
+                  translationVi: analysisResult.sentence.naturalTranslationVi,
+                }
+              : undefined
+          }
+          archive={archive}
+          onClose={() => {
+            setSelectedMorpheme(null);
+            setSelectedNode(null);
+          }}
+          onRequestSave={setSaveDraft}
+          onOpenExistingArchive={handleOpenExistingArchive}
+        />
+      )}
 
       {/* Save Knowledge Modal */}
       {saveDraft && (
@@ -814,11 +828,20 @@ export default function App() {
         />
       )}
 
-      {/* Subtle Toast Notification */}
+      {/* Help, Color Guide & Theme Modal */}
+      {showHelp && (
+        <HelpModal
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+          onClose={() => setShowHelp(false)}
+        />
+      )}
+
+      {/* Cute Pill Toast Notification */}
       {toastMsg && (
         <div
           role="status"
-          className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-[#111827] px-4 py-2 text-xs font-medium text-white shadow-lg dark:bg-[#F3F4F6] dark:text-[#111827]"
+          className="fixed bottom-5 left-1/2 z-50 max-w-[92vw] -translate-x-1/2 rounded-full border border-[#EABD86]/60 bg-[#4E3629] px-5 py-2.5 text-center text-xs font-bold text-[#FFFBF5] shadow-[0_10px_28px_-8px_rgba(78,54,41,0.38)] dark:border-[#EABD86]/40 dark:bg-[#F9E5CC] dark:text-[#4E3629]"
         >
           {toastMsg}
         </div>

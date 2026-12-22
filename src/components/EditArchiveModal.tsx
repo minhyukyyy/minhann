@@ -82,9 +82,12 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
     }
   };
 
+  const inputCls =
+    'w-full rounded-2xl border border-[#EBD8C3] bg-[#FFFBF5] px-3.5 py-2 text-sm font-medium text-[#4E3629] focus:border-[#F97940] focus:outline-none dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#FDF3E7]';
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B0F17]/50 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#231A15]/45 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-archive-title"
@@ -92,17 +95,17 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-xl border border-[#E2E6EC] bg-[#FFFFFF] p-6 shadow-2xl dark:border-[#243044] dark:bg-[#131A26]"
+        className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-6 shadow-[0_18px_48px_-14px_rgba(78,54,41,0.3)] dark:border-[#523E33] dark:bg-[#2E231D]"
       >
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2
               id="edit-archive-title"
-              className="text-lg font-bold text-[#111827] dark:text-[#F3F4F6]"
+              className="text-lg font-extrabold text-[#4E3629] dark:text-[#FDF3E7]"
             >
               Chỉnh sửa mục đã lưu
             </h2>
-            <p className="font-korean mt-1 text-xs text-[#525B6B] dark:text-[#94A3B8]">
+            <p className="font-korean mt-1 text-xs font-medium text-[#735343] dark:text-[#D8BFA9]">
               Mọi thay đổi được lưu ngay trên thiết bị và đồng bộ lên tài khoản của bạn.
             </p>
           </div>
@@ -110,7 +113,7 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
             type="button"
             onClick={onClose}
             aria-label="Đóng hộp thoại chỉnh sửa"
-            className="rounded-lg p-1 text-[#525B6B] hover:bg-[#F3F4F6] dark:text-[#94A3B8] dark:hover:bg-[#1E293B]"
+            className="rounded-full p-1.5 text-[#8C6B59] hover:bg-[#FEE8DD]/70 dark:text-[#D8BFA9] dark:hover:bg-[#3A2C24]"
           >
             <X className="h-5 w-5" />
           </button>
@@ -119,7 +122,7 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
         <form onSubmit={handleSubmit} className="mt-4 space-y-3.5 text-sm">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="edit-title" className="mb-1 block text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+              <label htmlFor="edit-title" className="mb-1 block text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
                 Tên hiển thị
               </label>
               <input
@@ -127,12 +130,12 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 required
-                className="font-korean w-full rounded-lg border border-[#E2E6EC] bg-[#FFFFFF] px-3 py-2 text-sm text-[#111827] focus:border-[#1E3A8A] focus:outline-none dark:border-[#243044] dark:bg-[#0B0F17] dark:text-[#F3F4F6]"
+                className={`font-korean ${inputCls}`}
               />
             </div>
 
             <div>
-              <label htmlFor="edit-korean" className="mb-1 block text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+              <label htmlFor="edit-korean" className="mb-1 block text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
                 Nội dung tiếng Hàn
               </label>
               <input
@@ -140,13 +143,13 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
                 value={korean}
                 onChange={(e) => setKorean(e.target.value)}
                 required
-                className="font-korean w-full rounded-lg border border-[#E2E6EC] bg-[#FFFFFF] px-3 py-2 text-sm text-[#111827] focus:border-[#1E3A8A] focus:outline-none dark:border-[#243044] dark:bg-[#0B0F17] dark:text-[#F3F4F6]"
+                className={`font-korean ${inputCls}`}
               />
             </div>
           </div>
 
           <div>
-            <label htmlFor="edit-meaning" className="mb-1 block text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+            <label htmlFor="edit-meaning" className="mb-1 block text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
               Nghĩa tiếng Việt
             </label>
             <input
@@ -154,20 +157,20 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
               value={meaningVi}
               onChange={(e) => setMeaningVi(e.target.value)}
               required
-              className="w-full rounded-lg border border-[#E2E6EC] bg-[#FFFFFF] px-3 py-2 text-sm text-[#111827] focus:border-[#1E3A8A] focus:outline-none dark:border-[#243044] dark:bg-[#0B0F17] dark:text-[#F3F4F6]"
+              className={inputCls}
             />
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="edit-category" className="mb-1 block text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+              <label htmlFor="edit-category" className="mb-1 block text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
                 Loại kiến thức
               </label>
               <select
                 id="edit-category"
                 value={category}
                 onChange={(e) => setCategory(e.target.value as ArchiveCategory)}
-                className="w-full rounded-lg border border-[#E2E6EC] bg-[#FFFFFF] px-3 py-2 text-sm text-[#111827] focus:border-[#1E3A8A] focus:outline-none dark:border-[#243044] dark:bg-[#0B0F17] dark:text-[#F3F4F6]"
+                className={inputCls}
               >
                 {(Object.keys(CATEGORY_LABELS) as ArchiveCategory[]).map((cat) => (
                   <option key={cat} value={cat}>
@@ -178,14 +181,14 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
             </div>
 
             <div>
-              <label htmlFor="edit-topik" className="mb-1 block text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+              <label htmlFor="edit-topik" className="mb-1 block text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
                 Cấp độ TOPIK
               </label>
               <select
                 id="edit-topik"
                 value={topikLevel}
                 onChange={(e) => setTopikLevel(Number(e.target.value))}
-                className="w-full rounded-lg border border-[#E2E6EC] bg-[#FFFFFF] px-3 py-2 text-sm text-[#111827] focus:border-[#1E3A8A] focus:outline-none dark:border-[#243044] dark:bg-[#0B0F17] dark:text-[#F3F4F6]"
+                className={inputCls}
               >
                 {[1, 2, 3, 4, 5, 6].map((lvl) => (
                   <option key={lvl} value={lvl}>
@@ -198,19 +201,19 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="edit-folder" className="mb-1 block text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+              <label htmlFor="edit-folder" className="mb-1 block text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
                 Thư mục
               </label>
               <input
                 id="edit-folder"
                 value={folder}
                 onChange={(e) => setFolder(e.target.value)}
-                className="w-full rounded-lg border border-[#E2E6EC] bg-[#FFFFFF] px-3 py-2 text-sm text-[#111827] focus:border-[#1E3A8A] focus:outline-none dark:border-[#243044] dark:bg-[#0B0F17] dark:text-[#F3F4F6]"
+                className={inputCls}
               />
             </div>
 
             <div>
-              <label htmlFor="edit-tags" className="mb-1 block text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+              <label htmlFor="edit-tags" className="mb-1 block text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
                 Thẻ (phân cách bằng dấu phẩy)
               </label>
               <input
@@ -218,25 +221,25 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
                 value={tagsText}
                 onChange={(e) => setTagsText(e.target.value)}
                 placeholder="topik-1, giao-tiếp"
-                className="w-full rounded-lg border border-[#E2E6EC] bg-[#FFFFFF] px-3 py-2 text-sm text-[#111827] focus:border-[#1E3A8A] focus:outline-none dark:border-[#243044] dark:bg-[#0B0F17] dark:text-[#F3F4F6]"
+                className={inputCls}
               />
             </div>
           </div>
 
           <div>
-            <span className="mb-1 block text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+            <span className="mb-1 block text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
               Mức độ quan trọng
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {([1, 2, 3] as const).map((lvl) => (
                 <button
                   key={lvl}
                   type="button"
                   onClick={() => setImportance(lvl)}
-                  className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors ${
                     importance === lvl
-                      ? 'border-[#1E3A8A] bg-[#1E3A8A]/10 text-[#1E3A8A] dark:border-[#60A5FA] dark:bg-[#60A5FA]/20 dark:text-[#93C5FD]'
-                      : 'border-[#E2E6EC] text-[#525B6B] hover:bg-[#F3F4F6] dark:border-[#243044] dark:text-[#94A3B8]'
+                      ? 'border-[#F97940] bg-[#FEE8DD] text-[#B84A24] dark:border-[#FFB76D] dark:bg-[#523E33] dark:text-[#FFB76D]'
+                      : 'border-[#EBD8C3] text-[#735343] hover:bg-[#F9E5CC]/55 dark:border-[#523E33] dark:text-[#D8BFA9]'
                   }`}
                 >
                   {lvl === 1 ? 'Bình thường' : lvl === 2 ? 'Quan trọng' : 'Trọng tâm'}
@@ -246,7 +249,7 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
           </div>
 
           <div>
-            <label htmlFor="edit-notes" className="mb-1 block text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+            <label htmlFor="edit-notes" className="mb-1 block text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
               Ghi chú cá nhân
             </label>
             <textarea
@@ -255,21 +258,21 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Mẹo nhớ, cách dùng hoặc lưu ý ngữ cảnh..."
-              className="w-full rounded-lg border border-[#E2E6EC] bg-[#FFFFFF] px-3 py-2 text-sm text-[#111827] focus:border-[#1E3A8A] focus:outline-none dark:border-[#243044] dark:bg-[#0B0F17] dark:text-[#F3F4F6]"
+              className={inputCls}
             />
           </div>
 
           {/* Inline examples editor */}
-          <div className="space-y-2 border-t border-[#E2E6EC] pt-3 dark:border-[#243044]">
+          <div className="space-y-2 border-t border-dashed border-[#EBD8C3] pt-3 dark:border-[#523E33]">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+              <span className="text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
                 Câu ví dụ ({examples.length})
               </span>
               <button
                 type="button"
                 onClick={handleAddExample}
                 disabled={examples.length >= 20}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[#1E3A8A] hover:underline disabled:opacity-50 dark:text-[#60A5FA]"
+                className="inline-flex items-center gap-1 rounded-full bg-[#FEE8DD] px-3 py-1 text-xs font-bold text-[#B84A24] hover:bg-[#FBC9AE]/75 disabled:opacity-50 dark:bg-[#3A2C24] dark:text-[#FFB76D]"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Thêm ví dụ
@@ -277,7 +280,7 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
             </div>
 
             {examples.length === 0 ? (
-              <p className="text-xs text-[#64748B] dark:text-[#94A3B8]">
+              <p className="text-xs text-[#8C6B59] dark:text-[#C9B09A]">
                 Chưa có câu ví dụ nào.
               </p>
             ) : (
@@ -285,7 +288,7 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
                 {examples.map((ex, idx) => (
                   <div
                     key={idx}
-                    className="flex items-start gap-2 rounded-lg border border-[#E2E6EC] bg-[#F8F9FB] p-2.5 dark:border-[#243044] dark:bg-[#0B0F17]"
+                    className="flex items-start gap-2 rounded-2xl border border-[#EBD8C3] bg-[#F9E5CC]/35 p-2.5 dark:border-[#523E33] dark:bg-[#3A2C24]"
                   >
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <input
@@ -293,21 +296,21 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
                         value={ex.korean}
                         onChange={(e) => handleUpdateExample(idx, 'korean', e.target.value)}
                         placeholder="Câu tiếng Hàn..."
-                        className="font-korean w-full rounded border border-[#E2E6EC] bg-[#FFFFFF] px-2.5 py-1.5 text-xs text-[#111827] focus:border-[#1E3A8A] focus:outline-none dark:border-[#243044] dark:bg-[#131A26] dark:text-[#F3F4F6]"
+                        className="font-korean w-full rounded-xl border border-[#EBD8C3] bg-[#FFFDF9] px-3 py-1.5 text-xs text-[#4E3629] focus:border-[#F97940] focus:outline-none dark:border-[#523E33] dark:bg-[#2E231D] dark:text-[#FDF3E7]"
                       />
                       <input
                         aria-label={`Nghĩa câu ví dụ ${idx + 1}`}
                         value={ex.vietnamese}
                         onChange={(e) => handleUpdateExample(idx, 'vietnamese', e.target.value)}
                         placeholder="Nghĩa tiếng Việt..."
-                        className="w-full rounded border border-[#E2E6EC] bg-[#FFFFFF] px-2.5 py-1.5 text-xs text-[#111827] focus:border-[#1E3A8A] focus:outline-none dark:border-[#243044] dark:bg-[#131A26] dark:text-[#F3F4F6]"
+                        className="w-full rounded-xl border border-[#EBD8C3] bg-[#FFFDF9] px-3 py-1.5 text-xs text-[#4E3629] focus:border-[#F97940] focus:outline-none dark:border-[#523E33] dark:bg-[#2E231D] dark:text-[#FDF3E7]"
                       />
                     </div>
                     <button
                       type="button"
                       onClick={() => handleRemoveExample(idx)}
                       aria-label={`Xóa ví dụ ${idx + 1}`}
-                      className="rounded p-1.5 text-[#64748B] hover:bg-[#DC2626]/10 hover:text-[#DC2626]"
+                      className="rounded-full p-1.5 text-[#8C6B59] hover:bg-[#FFCCCC]/60 hover:text-[#A83B28]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -317,18 +320,18 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
             )}
           </div>
 
-          <div className="flex items-center justify-end gap-2 border-t border-[#E2E6EC] pt-4 dark:border-[#243044]">
+          <div className="flex items-center justify-end gap-2 border-t border-dashed border-[#EBD8C3] pt-4 dark:border-[#523E33]">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-[#E2E6EC] px-4 py-2 text-xs font-medium text-[#374151] hover:bg-[#F3F4F6] dark:border-[#243044] dark:text-[#CBD5E1] dark:hover:bg-[#1E293B]"
+              className="rounded-full border border-[#EBD8C3] bg-[#FFFFFF] px-4 py-2 text-xs font-bold text-[#5C412E] hover:bg-[#F9E5CC]/60 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2]"
             >
               Hủy
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-lg bg-[#1E3A8A] px-5 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#2563EB] dark:hover:bg-[#3B82F6]"
+              className="rounded-full bg-[#DD5A28] px-5 py-2 text-xs font-extrabold text-white hover:bg-[#C74B1C] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#FFB76D] dark:text-[#2E1E14]"
             >
               {submitting ? 'Đang cập nhật...' : 'Lưu thay đổi'}
             </button>

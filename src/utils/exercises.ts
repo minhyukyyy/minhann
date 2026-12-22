@@ -55,7 +55,6 @@ export function buildExerciseForItem(
         kind: 'flashcard_ko_vi',
         promptLabelVi: 'Từ vựng · Nhớ nghĩa tiếng Việt',
         questionMain: item.korean,
-        questionSub: item.romanization,
         audioText: item.korean,
         hint: firstExample ? `Ví dụ: ${firstExample.korean}` : `TOPIK ${item.topikLevel} · ${item.topic}`,
         correctAnswer: item.meaningVi,
@@ -75,7 +74,6 @@ export function buildExerciseForItem(
         kind: 'multiple_choice',
         promptLabelVi: 'Từ vựng · Chọn nghĩa chính xác',
         questionMain: item.korean,
-        questionSub: item.romanization,
         audioText: item.korean,
         hint: item.wordSnapshot?.wordFormation ? `Cấu tạo: ${item.wordSnapshot.wordFormation}` : undefined,
         options,
@@ -114,7 +112,7 @@ export function buildExerciseForItem(
       audioText: item.korean,
       hint: `Âm đầu: ${item.korean.slice(0, 1)}... (${item.korean.length} ký tự)`,
       correctAnswer: item.korean,
-      expectedDisplay: `${item.korean} (${item.romanization ?? ''})`,
+      expectedDisplay: item.korean,
       explanationVi: item.explanationVi,
     };
   }
@@ -197,7 +195,6 @@ export function buildExerciseForItem(
       kind: 'flashcard_ko_vi',
       promptLabelVi: 'Câu hoàn chỉnh · Nhớ nghĩa câu',
       questionMain: item.korean,
-      questionSub: item.romanization,
       audioText: item.korean,
       hint: item.sentenceSnapshot?.sentence?.literalTranslationVi
         ? `Dịch sát nghĩa: ${item.sentenceSnapshot.sentence.literalTranslationVi}`
@@ -233,7 +230,6 @@ export function buildExerciseForItem(
     kind: 'flashcard_ko_vi',
     promptLabelVi: 'Cụm từ & Thành ngữ · Nhớ nghĩa',
     questionMain: item.korean,
-    questionSub: item.romanization,
     audioText: item.korean,
     hint: firstExample ? `Ngữ cảnh: ${firstExample.korean}` : undefined,
     correctAnswer: item.meaningVi,

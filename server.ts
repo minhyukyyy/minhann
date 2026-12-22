@@ -5,6 +5,97 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 
+const YOUTUBE_HOSTS = new Set([
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+  'youtu.be',
+  'www.youtu.be',
+  'youtube-nocookie.com',
+  'www.youtube-nocookie.com',
+]);
+
+const YOUTUBE_VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+function extractYouTubeVideoId(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (YOUTUBE_VIDEO_ID_RE.test(trimmed)) return trimmed;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  const host = parsed.hostname.toLowerCase();
+  if (!YOUTUBE_HOSTS.has(host)) return null;
+
+  let candidate = '';
+  if (host === 'youtu.be' || host === 'www.youtu.be') {
+    candidate = parsed.pathname.replace(/^\/+/, '').split('/')[0] || '';
+  } else if (
+    parsed.pathname.startsWith('/embed/') ||
+    parsed.pathname.startsWith('/shorts/') ||
+    parsed.pathname.startsWith('/live/')
+  ) {
+    candidate = parsed.pathname.split('/')[2] || '';
+  } else {
+    candidate = parsed.searchParams.get('v') || '';
+  }
+
+  return YOUTUBE_VIDEO_ID_RE.test(candidate) ? candidate : null;
+}
+
+function decodeHtmlEntities(str: string): string {
+  return str
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_m, code) => String.fromCharCode(Number(code)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+function parseYouTubeTimedTextXml(
+  xml: string
+): Array<{ id: string; startSec: number; endSec: number; text: string }> {
+  const cues: Array<{ id: string; startSec: number; endSec: number; text: string }> = [];
+  const textTagRe =
+    /<text\s+[^>]*start="([0-9.]+)"(?:\s+dur="([0-9.]+)")?[^>]*>([\s\S]*?)<\/text>/g;
+  let match: RegExpExecArray | null;
+  let idx = 1;
+  while ((match = textTagRe.exec(xml)) !== null) {
+    const startSec = parseFloat(match[1]) || 0;
+    const dur = parseFloat(match[2] || '3') || 3;
+    const text = decodeHtmlEntities(match[3].replace(/<[^>]+>/g, ''))
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (text) {
+      cues.push({ id: `yt-${idx++}`, startSec, endSec: startSec + dur, text });
+    }
+  }
+  if (cues.length > 0) return cues;
+
+  const pTagRe = /<p\s+[^>]*t="(\d+)"(?:\s+d="(\d+)")?[^>]*>([\s\S]*?)<\/p>/g;
+  while ((match = pTagRe.exec(xml)) !== null) {
+    const startSec = (parseInt(match[1], 10) || 0) / 1000;
+    const dur = (parseInt(match[2] || '3000', 10) || 3000) / 1000;
+    const text = decodeHtmlEntities(match[3].replace(/<[^>]+>/g, ''))
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (text) {
+      cues.push({ id: `yt-${idx++}`, startSec, endSec: startSec + dur, text });
+    }
+  }
+  return cues;
+}
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -51,8 +142,7 @@ QUY TẮC BẮT BUỘC:
     "naturalTranslationVi": "string",
     "literalTranslationVi": "string",
     "englishTranslation": "string",
-    "romanization": "string",
-    "actualPronunciation": "string",
+    "actualPronunciation": "string (BẮT BUỘC viết bằng Hangul thể hiện cách đọc thực tế / nối âm / biến âm tiếng Hàn, VD: 저느 너제 도서과네서 한구거를 열시미 공부해써요 — KHÔNG dùng IPA hay chữ Latinh)",
     "topikLevel": 1,
     "politenessLevelVi": "string",
     "notesVi": "string",
@@ -106,10 +196,8 @@ QUY TẮC BẮT BUỘC:
     "id": "w1",
     "word": "string",
     "dictionaryForm": "string",
-    "hangulReading": "string",
-    "romanization": "string",
-    "pronunciation": "string",
-    "ipa": "string",
+    "hangulReading": "string (cách đọc thực tế/nối âm bằng Hangul, KHÔNG dùng IPA hay Latinh)",
+    "pronunciation": "string (cách đọc thực tế/nối âm bằng Hangul, VD: 한구거, 열시미, 공부해써요)",
     "pos": "verb",
     "posLabelVi": "Động từ",
     "meaningVi": "string",
@@ -190,7 +278,7 @@ QUY TẮC BẮT BUỘC:
   ],
   "generalExplanationVi": "string (chỉ cần nếu là other/question)"
 }
-Chỉ điền trường phù hợp với contentType (ví dụ: sentence thì bỏ wordDetail, grammarDetail, comparisonDetail; word thì bỏ sentence, grammarDetail; grammar thì bỏ sentence, wordDetail; comparison thì bỏ sentence, wordDetail, grammarDetail). Luôn giữ vocabularyList và grammarList là mảng (có thể rỗng []). Giữ giải thích súc tích, chính xác và không bỏ sót các trường bắt buộc (dictionaryForm, pos, pattern, name, formula, meaningVi, examples).`;
+Chỉ điền trường phù hợp với contentType (ví dụ: sentence thì bỏ wordDetail, grammarDetail, comparisonDetail; word thì bỏ sentence, grammarDetail; grammar thì bỏ sentence, wordDetail; comparison thì bỏ sentence, wordDetail, grammarDetail). Luôn giữ vocabularyList và grammarList là mảng (có thể rỗng []). KHÔNG trả về phiên âm Latinh hoặc IPA; luôn cung cấp cách đọc nối âm bằng tiếng Hàn (Hangul) ở actualPronunciation và pronunciation. Giữ giải thích súc tích, chính xác và không bỏ sót các trường bắt buộc (dictionaryForm, pos, pattern, name, formula, meaningVi, examples).`;
 
 const VALID_POS = new Set([
   'noun',
@@ -455,6 +543,90 @@ function normalizeAnalysisPayload(parsed: Record<string, unknown>, rawInput: str
   };
 }
 
+type ThinkingLevelOption = 'minimal' | 'low' | 'medium' | 'high';
+
+const MODEL_COOLDOWN_MS = 10 * 60 * 1000;
+const modelCooldownUntil = new Map<string, number>();
+
+function isRateLimitError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  const lower = raw.toLowerCase();
+  return (
+    lower.includes('resource_exhausted') ||
+    lower.includes('rate limit') ||
+    lower.includes('too_many_requests') ||
+    lower.includes('429')
+  );
+}
+
+function isDailyQuotaError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  const lower = raw.toLowerCase();
+  return lower.includes('per day') || lower.includes('daily') || lower.includes('retry in');
+}
+
+function extractRetryHintVi(raw: string): string {
+  const match = raw.match(/retry in\s+([0-9]+h[0-9]+m[0-9]+s|[0-9]+m[0-9]+s|[0-9]+s|[0-9]+\s*(?:hours?|minutes?|seconds?))/i);
+  if (!match) return '';
+  return ` (thử lại sau ${match[1]})`;
+}
+
+function resolveThinkingLevelForModel(
+  model: string,
+  requested: ThinkingLevelOption
+): ThinkingLevelOption {
+  // gemini-4-hydrogen does not support 'minimal'
+  if (model === 'gemini-4-hydrogen' && requested === 'minimal') {
+    return 'low';
+  }
+  return requested;
+}
+
+async function createTextInteraction(options: {
+  models: string[];
+  input: Parameters<typeof ai.interactions.create>[0]['input'];
+  system_instruction?: string;
+  thinking_level?: ThinkingLevelOption;
+  response_format?: { type: 'text'; mime_type: 'application/json' };
+}) {
+  const now = Date.now();
+  const candidates = options.models.filter((m) => (modelCooldownUntil.get(m) ?? 0) <= now);
+  // If every candidate is in cooldown, try the full list once in case the key/quota changed
+  const queue = candidates.length > 0 ? candidates : options.models;
+  let lastError: unknown;
+
+  for (const model of queue) {
+    try {
+      const generation_config = options.thinking_level
+        ? { thinking_level: resolveThinkingLevelForModel(model, options.thinking_level) }
+        : undefined;
+
+      const interaction = await ai.interactions.create({
+        model,
+        input: options.input,
+        ...(options.system_instruction ? { system_instruction: options.system_instruction } : {}),
+        ...(generation_config ? { generation_config } : {}),
+        ...(options.response_format ? { response_format: options.response_format } : {}),
+        store: false,
+      });
+      modelCooldownUntil.delete(model);
+      return interaction;
+    } catch (err) {
+      lastError = err;
+      if (isRateLimitError(err)) {
+        if (isDailyQuotaError(err)) {
+          modelCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
+        }
+        console.warn(`Rate limit on ${model}; trying fallback model if available.`);
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastError;
+}
+
 function mapGeminiError(err: unknown): { status: number; message: string } {
   const raw = err instanceof Error ? err.message : String(err);
   const lower = raw.toLowerCase();
@@ -464,10 +636,13 @@ function mapGeminiError(err: unknown): { status: number; message: string } {
       message: 'Khóa Gemini API chưa hợp lệ hoặc thiếu quyền. Vui lòng kiểm tra mục Settings > Secrets.',
     };
   }
-  if (lower.includes('resource_exhausted') || lower.includes('429')) {
+  if (lower.includes('resource_exhausted') || lower.includes('rate limit') || lower.includes('too_many_requests') || lower.includes('429')) {
+    const retryHint = extractRetryHintVi(raw);
     return {
       status: 429,
-      message: 'Hạn mức gọi Gemini API tạm thời đạt giới hạn. Vui lòng thử lại sau ít phút.',
+      message: isDailyQuotaError(err)
+        ? `Hạn mức miễn phí (Free Tier) trong ngày của Gemini API đã tạm hết${retryHint}. Bạn có thể đợi đến khi hạn mức được đặt lại hoặc nâng cấp khóa API có bật thanh toán trong mục Settings > Secrets.`
+        : `Hạn mức gọi Gemini API tạm thời đạt giới hạn${retryHint}. Vui lòng thử lại sau ít phút.`,
     };
   }
   if (lower.includes('not_found') || lower.includes('404')) {
@@ -508,19 +683,16 @@ async function startServer() {
         return;
       }
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
+      const interaction = await createTextInteraction({
+        models: ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
         input: `Hãy phân tích chuyên sâu nội dung sau đây và chỉ trả về JSON hợp lệ:\n\n${text}`,
         system_instruction: ANALYZE_SYSTEM_INSTRUCTION,
-        generation_config: {
-          thinking_level: 'low',
-        },
+        thinking_level: 'low',
         // Omit nested schema constraint so Gemini never exceeds serving state limits
         response_format: {
           type: 'text',
           mime_type: 'application/json',
         },
-        store: false,
       });
 
       const rawJson = interaction.output_text?.trim();
@@ -561,8 +733,8 @@ async function startServer() {
         return;
       }
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
+      const interaction = await createTextInteraction({
+        models: ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-4-hydrogen'],
         input: [
           {
             type: 'image',
@@ -574,10 +746,7 @@ async function startServer() {
             text: 'Trích xuất chính xác toàn bộ văn bản tiếng Hàn (Hangul) có trong hình ảnh này. Giữ nguyên dấu câu và xuống dòng tự nhiên. Chỉ trả về phần văn bản trích xuất được, không thêm lời mở đầu hay bình luận.',
           },
         ],
-        generation_config: {
-          thinking_level: 'minimal',
-        },
-        store: false,
+        thinking_level: 'minimal',
       });
 
       const extracted = interaction.output_text?.trim() ?? '';
@@ -606,20 +775,459 @@ async function startServer() {
         return;
       }
 
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
+      const interaction = await createTextInteraction({
+        models: ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-4-hydrogen'],
         system_instruction:
           'Bạn là gia sư tiếng Hàn. Hãy giải thích ngắn gọn (3-4 câu), rõ ràng bằng tiếng Việt vì sao đáp án đúng là như vậy và mẹo ghi nhớ nhanh.',
         input: `Mục tiếng Hàn: ${korean}\nĐáp án chuẩn: ${expected}\nNgười học trả lời / ghi nhận: ${userAnswer || 'Quên / Chưa nhớ'}`,
-        generation_config: {
-          thinking_level: 'minimal',
-        },
-        store: false,
+        thinking_level: 'minimal',
       });
 
       res.json({ explanation: interaction.output_text?.trim() ?? '' });
     } catch (err) {
       console.error('Error in /api/explain-mistake:', err);
+      const mapped = mapGeminiError(err);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
+  // ---------------- SHADOWING: FETCH YOUTUBE KOREAN SUBTITLES ----------------
+  function extractJsonArrayAfterKey(source: string, key: string): string | null {
+    const keyIdx = source.indexOf(key);
+    if (keyIdx === -1) return null;
+    const arrayStart = source.indexOf('[', keyIdx);
+    if (arrayStart === -1) return null;
+
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    const limit = Math.min(source.length, arrayStart + 150_000);
+
+    for (let i = arrayStart; i < limit; i++) {
+      const ch = source[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === '[') {
+        depth++;
+      } else if (ch === ']') {
+        depth--;
+        if (depth === 0) {
+          return source.slice(arrayStart, i + 1);
+        }
+      }
+    }
+    return null;
+  }
+
+  async function fetchYouTubeOEmbedTitle(videoId: string): Promise<string | null> {
+    try {
+      const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(
+        `https://www.youtube.com/watch?v=${videoId}`
+      )}&format=json`;
+      const resp = await fetch(oembedUrl, { signal: AbortSignal.timeout(6_000) });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as { title?: unknown };
+      return typeof data.title === 'string' && data.title.trim() ? data.title.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  app.post('/api/shadowing/youtube', async (req: Request, res: Response) => {
+    try {
+      const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+      const videoId = extractYouTubeVideoId(rawUrl);
+      if (!videoId) {
+        res.status(400).json({
+          error: 'Link YouTube chưa hợp lệ. Hãy dán đúng link video từ youtube.com hoặc youtu.be.',
+        });
+        return;
+      }
+
+      const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+      const [pageResp, oembedTitle] = await Promise.all([
+        fetch(watchUrl, {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            'Accept-Language': 'ko-KR,ko;q=0.9,en-US;q=0.7',
+            Cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+417',
+          },
+          signal: AbortSignal.timeout(12_000),
+        }),
+        fetchYouTubeOEmbedTitle(videoId),
+      ]);
+
+      if (!pageResp.ok) {
+        res.status(502).json({
+          videoId,
+          title: oembedTitle || `YouTube Video (${videoId})`,
+          botBlocked: true,
+          error:
+            'Không thể tải phụ đề tự động từ YouTube lúc này. Video đã được nhúng sẵn — bạn hãy sao chép bản chép lời ("Hiện bản chép lời") trên YouTube và dán vào ô bên dưới nhé.',
+        });
+        return;
+      }
+
+      const html = await pageResp.text();
+      const titleMatch = html.match(/<title>([\s\S]*?)<\/title>/i);
+      const htmlTitle = titleMatch
+        ? decodeHtmlEntities(titleMatch[1]).replace(/\s*-\s*YouTube\s*$/i, '').trim()
+        : '';
+      const videoTitle = oembedTitle || htmlTitle || `YouTube Video (${videoId})`;
+
+      const rawTracksJson = extractJsonArrayAfterKey(html, '"captionTracks":');
+      if (!rawTracksJson) {
+        const isBotCheck =
+          html.includes('"status":"LOGIN_REQUIRED"') ||
+          html.includes('로그인하여 봇이 아님을 확인하세요') ||
+          html.includes("confirm you're not a bot");
+
+        res.status(isBotCheck ? 502 : 404).json({
+          videoId,
+          title: videoTitle,
+          botBlocked: isBotCheck,
+          error: isBotCheck
+            ? 'YouTube đang chặn tải phụ đề tự động từ máy chủ (yêu cầu xác minh không phải bot). Video đã được nhúng sẵn — hãy mở YouTube → nhấn "Hiện bản chép lời" → sao chép & dán vào ô bên dưới, mọi nút tua giây vẫn hoạt động bình thường!'
+            : 'Video này chưa có sẵn phụ đề trên YouTube hoặc bị hạn chế trích xuất tự động. Hãy sao chép "Hiện bản chép lời" hoặc dán tệp .srt / .vtt vào ô bên dưới nhé.',
+        });
+        return;
+      }
+
+      const tracks = JSON.parse(rawTracksJson) as Array<{
+        baseUrl?: string;
+        languageCode?: string;
+        kind?: string;
+        name?: { simpleText?: string };
+      }>;
+
+      const manualKo = tracks.find((t) => t.languageCode?.startsWith('ko') && t.kind !== 'asr');
+      const autoKo = tracks.find((t) => t.languageCode?.startsWith('ko'));
+      const chosen = manualKo || autoKo;
+
+      if (!chosen || !chosen.baseUrl) {
+        res.status(404).json({
+          videoId,
+          title: videoTitle,
+          error: 'Video này không có phụ đề tiếng Hàn (ko). Hãy chọn video khác có phụ đề tiếng Hàn hoặc dán phụ đề thủ công.',
+        });
+        return;
+      }
+
+      // Strictly allow only youtube.com HTTPS caption endpoints
+      let captionUrl: URL;
+      try {
+        captionUrl = new URL(chosen.baseUrl);
+      } catch {
+        res.status(502).json({ videoId, title: videoTitle, error: 'Địa chỉ phụ đề YouTube không hợp lệ.' });
+        return;
+      }
+      if (
+        captionUrl.protocol !== 'https:' ||
+        !(captionUrl.hostname === 'youtube.com' || captionUrl.hostname.endsWith('.youtube.com'))
+      ) {
+        res.status(502).json({ videoId, title: videoTitle, error: 'Nguồn phụ đề không thuộc máy chủ YouTube hợp lệ.' });
+        return;
+      }
+
+      const capResp = await fetch(captionUrl.toString(), {
+        headers: {
+          'Accept-Language': 'ko-KR,ko;q=0.9',
+        },
+        signal: AbortSignal.timeout(12_000),
+      });
+
+      if (!capResp.ok) {
+        res.status(502).json({
+          error: 'YouTube từ chối tải phụ đề tự động. Hãy sao chép phụ đề (.srt / .vtt / text) dán vào ô bên dưới để luyện tập.',
+        });
+        return;
+      }
+
+      const xml = await capResp.text();
+      const cues = parseYouTubeTimedTextXml(xml).slice(0, 120);
+      if (cues.length === 0) {
+        res.status(404).json({
+          error: 'Không tìm thấy dòng phụ đề tiếng Hàn nào trong video này.',
+        });
+        return;
+      }
+
+      res.json({
+        videoId,
+        title: videoTitle,
+        languageCode: chosen.languageCode || 'ko',
+        isAutoGenerated: chosen.kind === 'asr',
+        cues,
+      });
+    } catch (err) {
+      console.error('Error in /api/shadowing/youtube:', err);
+      res.status(502).json({
+        error: 'Không thể lấy phụ đề tự động từ link này. Bạn có thể dán trực tiếp phụ đề (.srt / .vtt / text) vào ô bên dưới để tạo bài Shadowing ngay.',
+      });
+    }
+  });
+
+  // ---------------- SHADOWING: AI GENERATE CLOZE EXERCISES ----------------
+  app.post('/api/shadowing/generate', async (req: Request, res: Response) => {
+    try {
+      const cues = Array.isArray(req.body?.cues) ? req.body.cues : [];
+      const difficulty =
+        req.body?.difficulty === 'easy' || req.body?.difficulty === 'hard'
+          ? req.body.difficulty
+          : 'medium';
+      const mode = req.body?.mode === 'all' ? 'all' : 'learned';
+      const learnedItems = Array.isArray(req.body?.learnedItems)
+        ? req.body.learnedItems
+            .filter((x: unknown): x is string => typeof x === 'string')
+            .slice(0, 80)
+        : [];
+
+      const safeCues = cues
+        .filter((c: unknown) => c && typeof c === 'object')
+        .map((c: Record<string, unknown>, idx: number) => ({
+          id: typeof c.id === 'string' && c.id ? c.id : `cue-${idx + 1}`,
+          startSec: typeof c.startSec === 'number' && Number.isFinite(c.startSec) ? Math.max(0, c.startSec) : idx * 5,
+          endSec: typeof c.endSec === 'number' && Number.isFinite(c.endSec) ? Math.max(0, c.endSec) : idx * 5 + 4,
+          text: typeof c.text === 'string' ? c.text.trim().slice(0, 300) : '',
+        }))
+        .filter((c: { text: string }) => c.text.length >= 2)
+        .slice(0, 40);
+
+      if (safeCues.length === 0) {
+        res.status(400).json({ error: 'Chưa có câu phụ đề hợp lệ để tạo bài tập Shadowing.' });
+        return;
+      }
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: 'Máy chủ chưa được cấu hình GEMINI_API_KEY. Vui lòng kiểm tra mục Settings > Secrets.',
+        });
+        return;
+      }
+
+      const blankGuide =
+        difficulty === 'easy'
+          ? 'Ẩn khoảng 1 cụm từ/từ ngắn quan trọng mỗi câu (khoảng 20-25% số từ). Gợi ý nghĩa tiếng Việt ngắn cho chỗ trống.'
+          : difficulty === 'hard'
+            ? 'Ẩn nhiều hơn (khoảng 50-65% số từ hoặc cụm biểu hiện/đuôi câu khó), gợi ý rất ngắn hoặc để trống hint.'
+            : 'Ẩn khoảng 35-40% số từ (1-3 chỗ trống cân đối mỗi câu) kèm gợi ý ngắn giúp nhớ dạng từ.';
+
+      const modeGuide =
+        mode === 'learned' && learnedItems.length > 0
+          ? `Ưu tiên chọn 6 đến 10 câu PHÙ HỢP NHẤT với danh sách từ/ngữ pháp người học đã lưu sau (có thể chọn thêm câu tương đương trình độ): ${learnedItems.join(', ')}.`
+          : 'Lấy lần lượt các câu trong phụ đề (tối đa 16 câu rõ nghĩa nhất), giữ nguyên thứ tự thời gian.';
+
+      const systemInstruction = `Bạn là giáo viên luyện nghe & Shadowing tiếng Hàn cho người Việt.
+Nhiệm vụ: Từ danh sách phụ đề có sẵn timestamp (giây), hãy tạo bài tập ĐIỀN CHỖ TRỐNG (Cloze) cho Shadowing.
+${modeGuide}
+Độ khó (${difficulty}): ${blankGuide}
+QUY TẮC:
+1. GIỮ NGUYÊN CHÍNH XÁC startSec, endSec và câu tiếng Hàn gốc (korean).
+2. Không dùng phiên âm Latinh hay IPA. Nếu có nối âm/biến âm đáng chú ý, ghi pronunciationNote bằng Hangul (VD: "학교에 -> 학꾜에").
+3. Tách mỗi câu thành mảng "parts" sao cho ghép lại đúng câu gốc: mỗi phần tử là { "type": "text", "value": "..." } hoặc { "type": "blank", "value": "từ cần điền chính xác", "hint": "gợi ý ngắn tiếng Việt (tuỳ chọn)" }. Giữ khoảng trắng tự nhiên ở các phần "text".
+4. Mỗi câu phải có ít nhất 1 chỗ trống ("type": "blank").
+5. CHỈ trả về DUY NHẤT JSON hợp lệ:
+{
+  "titleVi": "Tiêu đề ngắn bài Shadowing",
+  "selectionNoteVi": "Giải thích ngắn vì sao các câu này được chọn",
+  "items": [
+    {
+      "id": "cue-1",
+      "startSec": 12.5,
+      "endSec": 16,
+      "korean": "Câu tiếng Hàn gốc",
+      "translationVi": "Bản dịch tiếng Việt tự nhiên",
+      "pronunciationNote": "Cách đọc nối âm Hangul nếu có",
+      "matchedLearned": ["từ đã học khớp nếu có"],
+      "parts": [
+        { "type": "text", "value": "오늘 " },
+        { "type": "blank", "value": "도서관에서", "hint": "ở thư viện" },
+        { "type": "text", "value": " 공부했어요." }
+      ]
+    }
+  ]
+}`;
+
+      const interaction = await createTextInteraction({
+        models: ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+        system_instruction: systemInstruction,
+        input: JSON.stringify(safeCues),
+        thinking_level: 'low',
+        response_format: { type: 'text', mime_type: 'application/json' },
+      });
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'AI không trả về bài tập Shadowing. Vui lòng thử lại.' });
+        return;
+      }
+
+      const parsed = extractJsonObject(rawJson);
+      res.json(parsed);
+    } catch (err) {
+      console.error('Error in /api/shadowing/generate:', err);
+      const mapped = mapGeminiError(err);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
+  // ---------------- READING: AI GENERATE PASSAGE + EXERCISES ----------------
+  app.post('/api/reading/generate', async (req: Request, res: Response) => {
+    try {
+      const mode = req.body?.mode === 'custom' ? 'custom' : 'ai';
+      const level = Math.min(6, Math.max(1, Math.round(Number(req.body?.level) || 2)));
+      const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim().slice(0, 120) : 'Đời sống hằng ngày';
+      const length =
+        req.body?.length === 'short' || req.body?.length === 'long' ? req.body.length : 'medium';
+      const customText =
+        typeof req.body?.customText === 'string' ? req.body.customText.trim().slice(0, 5000) : '';
+      const learnedItems = Array.isArray(req.body?.learnedItems)
+        ? req.body.learnedItems
+            .filter((x: unknown): x is string => typeof x === 'string')
+            .slice(0, 50)
+        : [];
+
+      if (mode === 'custom' && customText.length < 15) {
+        res.status(400).json({ error: 'Bài đọc tự tải lên cần tối thiểu 15 ký tự tiếng Hàn.' });
+        return;
+      }
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: 'Máy chủ chưa được cấu hình GEMINI_API_KEY. Vui lòng kiểm tra mục Settings > Secrets.',
+        });
+        return;
+      }
+
+      const lengthDesc =
+        length === 'short' ? 'khoảng 100-150 chữ (1-2 đoạn ngắn)' : length === 'long' ? 'khoảng 300-420 chữ (3-4 đoạn)' : 'khoảng 180-250 chữ (2-3 đoạn)';
+
+      const prompt =
+        mode === 'custom'
+          ? `Dựa trên bài đọc tiếng Hàn sau đây (điều chỉnh độ khó câu hỏi tương ứng TOPIK ${level}), hãy tạo bộ câu hỏi đọc hiểu gồm cả TRẮC NGHIỆM và TỰ LUẬN:\n\n${customText}`
+          : `Hãy viết MỘT bài đọc tiếng Hàn chuẩn trình độ TOPIK ${level} về chủ đề "${topic}", độ dài ${lengthDesc}.${
+              learnedItems.length > 0
+                ? ` Khéo léo lồng ghép một vài từ/ngữ pháp đã học sau nếu tự nhiên: ${learnedItems.join(', ')}.`
+                : ''
+            } Sau đó tạo bộ bài tập đọc hiểu gồm TRẮC NGHIỆM và TỰ LUẬN tương ứng cấp độ TOPIK ${level}.`;
+
+      const systemInstruction = `Bạn là chuyên gia biên soạn đề đọc hiểu tiếng Hàn TOPIK cho người học Việt Nam.
+QUY TẮC:
+1. KHÔNG dùng phiên âm Latinh hay IPA. Nếu có từ vựng khó đọc nối âm, ghi pronunciation bằng Hangul.
+2. Tạo chính xác 4 câu TRẮC NGHIỆM (multipleChoice) có 4 đáp án lựa chọn (chỉ 1 đáp án đúng, correctIndex từ 0 đến 3) và giải thích tiếng Việt ngắn gọn.
+3. Tạo chính xác 2 câu TỰ LUẬN (openQuestions) yêu cầu người học trả lời bằng tiếng Hàn (hoặc giải thích bằng tiếng Việt tùy cấp độ), kèm sampleAnswer và guideVi.
+4. Liệt kê 4-6 từ vựng nổi bật trong bài (vocabList).
+5. CHỈ trả về DUY NHẤT JSON hợp lệ:
+{
+  "titleKo": "Tiêu đề tiếng Hàn",
+  "titleVi": "Tiêu đề tiếng Việt",
+  "level": 2,
+  "topic": "Chủ đề",
+  "passage": "Nội dung bài đọc tiếng Hàn (có xuống dòng \\n\\n giữa các đoạn)",
+  "translationVi": "Bản dịch tiếng Việt tự nhiên toàn bài",
+  "vocabList": [
+    { "word": "도서관", "meaningVi": "Thư viện", "pronunciation": "도서관" }
+  ],
+  "multipleChoice": [
+    {
+      "id": "mc-1",
+      "questionKo": "Câu hỏi tiếng Hàn",
+      "questionVi": "Dịch câu hỏi tiếng Việt",
+      "options": ["A", "B", "C", "D"],
+      "correctIndex": 0,
+      "explanationVi": "Giải thích đáp án đúng dựa vào đoạn văn"
+    }
+  ],
+  "openQuestions": [
+    {
+      "id": "oq-1",
+      "promptKo": "Câu hỏi tự luận tiếng Hàn",
+      "promptVi": "Yêu cầu tiếng Việt",
+      "guideVi": "Gợi ý ngắn cách trả lời",
+      "sampleAnswer": "Câu trả lời mẫu tự nhiên bằng tiếng Hàn"
+    }
+  ]
+}`;
+
+      const interaction = await createTextInteraction({
+        models: ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+        system_instruction: systemInstruction,
+        input: prompt,
+        thinking_level: 'low',
+        response_format: { type: 'text', mime_type: 'application/json' },
+      });
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'AI không tạo được bài đọc. Vui lòng thử lại.' });
+        return;
+      }
+
+      const parsed = extractJsonObject(rawJson);
+      if (mode === 'custom' && customText) {
+        parsed.passage = customText;
+      }
+      res.json(parsed);
+    } catch (err) {
+      console.error('Error in /api/reading/generate:', err);
+      const mapped = mapGeminiError(err);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
+  // ---------------- READING: AI GRADE OPEN-ENDED ANSWER ----------------
+  app.post('/api/reading/grade', async (req: Request, res: Response) => {
+    try {
+      const passage = typeof req.body?.passage === 'string' ? req.body.passage.trim().slice(0, 5000) : '';
+      const question = typeof req.body?.question === 'string' ? req.body.question.trim().slice(0, 500) : '';
+      const userAnswer = typeof req.body?.userAnswer === 'string' ? req.body.userAnswer.trim().slice(0, 1500) : '';
+      const level = Math.min(6, Math.max(1, Math.round(Number(req.body?.level) || 2)));
+
+      if (!question || !userAnswer) {
+        res.status(400).json({ error: 'Vui lòng nhập câu trả lời trước khi chấm điểm.' });
+        return;
+      }
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: 'Máy chủ chưa được cấu hình GEMINI_API_KEY.',
+        });
+        return;
+      }
+
+      const interaction = await createTextInteraction({
+        models: ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-4-hydrogen'],
+        system_instruction: `Bạn là giáo viên tiếng Hàn chấm bài đọc hiểu tự luận trình độ TOPIK ${level} cho người Việt.
+Nhận xét ân cần, rõ ràng, KHÔNG dùng IPA hay phiên âm Latinh.
+CHỈ trả về DUY NHẤT JSON hợp lệ:
+{
+  "score": 8,
+  "feedbackVi": "Nhận xét chi tiết về ý hiểu và ngữ pháp",
+  "improvedAnswer": "Phiên bản câu trả lời tiếng Hàn tự nhiên hơn",
+  "grammarTipVi": "Một mẹo nhỏ ngữ pháp hoặc từ vựng rút ra"
+}`,
+        input: `Bài đọc:\n${passage}\n\nCâu hỏi: ${question}\n\nCâu trả lời của học viên: ${userAnswer}`,
+        thinking_level: 'minimal',
+        response_format: { type: 'text', mime_type: 'application/json' },
+      });
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'AI không trả về nhận xét chấm bài.' });
+        return;
+      }
+      const parsed = extractJsonObject(rawJson);
+      res.json(parsed);
+    } catch (err) {
+      console.error('Error in /api/reading/grade:', err);
       const mapped = mapGeminiError(err);
       res.status(mapped.status).json({ error: mapped.message });
     }
@@ -643,7 +1251,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`HANGUL AI Private server listening on http://localhost:${PORT}`);
+    console.log(`minhann server listening on http://localhost:${PORT}`);
   });
 }
 

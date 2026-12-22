@@ -115,9 +115,12 @@ export function SaveKnowledgeModal({
     }
   };
 
+  const inputCls =
+    'w-full rounded-2xl border border-[#EBD8C3] bg-[#FFFBF5] px-3.5 py-2 text-sm font-medium text-[#4E3629] focus:border-[#F97940] focus:outline-none dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#FDF3E7]';
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B0F17]/50 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#231A15]/45 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="save-modal-title"
@@ -125,25 +128,25 @@ export function SaveKnowledgeModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-[#E2E6EC] bg-[#FFFFFF] p-6 shadow-2xl dark:border-[#243044] dark:bg-[#131A26]"
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-6 shadow-[0_18px_48px_-14px_rgba(78,54,41,0.3)] dark:border-[#523E33] dark:bg-[#2E231D]"
       >
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2
               id="save-modal-title"
-              className="text-lg font-bold text-[#111827] dark:text-[#F3F4F6]"
+              className="text-lg font-extrabold text-[#4E3629] dark:text-[#FDF3E7]"
             >
-              Lưu kiến thức vào My Archive
+              Lưu kiến thức vào Kho lưu trữ
             </h2>
-            <p className="font-korean mt-1 text-sm text-[#525B6B] dark:text-[#94A3B8]">
-              Dạng chuẩn: <strong className="text-[#111827] dark:text-[#F3F4F6]">{draft.dictionaryForm || draft.korean}</strong>
+            <p className="font-korean mt-1 text-sm text-[#735343] dark:text-[#D8BFA9]">
+              Dạng chuẩn: <strong className="text-[#4E3629] dark:text-[#FDF3E7]">{draft.dictionaryForm || draft.korean}</strong>
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Đóng hộp thoại lưu"
-            className="rounded-lg p-1 text-[#525B6B] hover:bg-[#F3F4F6] dark:text-[#94A3B8] dark:hover:bg-[#1E293B]"
+            className="rounded-full p-1.5 text-[#8C6B59] hover:bg-[#FEE8DD]/70 dark:text-[#D8BFA9] dark:hover:bg-[#3A2C24]"
           >
             <X className="h-5 w-5" />
           </button>
@@ -151,12 +154,12 @@ export function SaveKnowledgeModal({
 
         {/* Duplicate detection banner */}
         {dupStatus.state === 'exact' && (
-          <div className="mt-4 rounded-lg border border-[#16A34A]/30 bg-[#16A34A]/10 p-3.5 text-xs dark:border-[#4ADE80]/30 dark:bg-[#16A34A]/15">
-            <div className="flex items-center gap-2 font-semibold text-[#15803D] dark:text-[#86EFAC]">
+          <div className="mt-4 rounded-2xl border border-[#9FAF64]/50 bg-[#B2D0B5]/35 p-3.5 text-xs dark:border-[#B2D0B5]/40 dark:bg-[#9FAF64]/20">
+            <div className="flex items-center gap-2 font-extrabold text-[#315236] dark:text-[#D4E69E]">
               <BookmarkCheck className="h-4 w-4 shrink-0" />
               Đã có trong Lưu trữ: {dupStatus.existing.korean}
             </div>
-            <p className="mt-1 text-[#374151] dark:text-[#CBD5E1]">
+            <p className="mt-1 text-[#4E3629] dark:text-[#E8D4C2]">
               Nghĩa đã lưu: <strong>{dupStatus.existing.meaningVi}</strong>. Không tạo bản ghi trùng lặp để giữ kho lưu trữ sạch sẽ.
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -166,7 +169,7 @@ export function SaveKnowledgeModal({
                   onClose();
                   onViewExisting(dupStatus.existing);
                 }}
-                className="rounded-md border border-[#16A34A]/40 bg-[#FFFFFF] px-3 py-1.5 font-medium text-[#15803D] hover:bg-[#F0FDF4] dark:bg-[#0B0F17] dark:text-[#86EFAC]"
+                className="rounded-full border border-[#9FAF64]/60 bg-[#FFFFFF] px-3.5 py-1.5 font-bold text-[#315236] hover:bg-[#F4F8F2] dark:bg-[#2E231D] dark:text-[#D4E69E]"
               >
                 Xem nội dung đã lưu
               </button>
@@ -174,7 +177,7 @@ export function SaveKnowledgeModal({
                 type="button"
                 disabled={submitting}
                 onClick={handleAddExample}
-                className="inline-flex items-center gap-1 rounded-md bg-[#15803D] px-3 py-1.5 font-medium text-white hover:bg-[#166534] disabled:opacity-60"
+                className="inline-flex items-center gap-1 rounded-full bg-[#5F7334] px-3.5 py-1.5 font-bold text-white hover:bg-[#4E5F2A] disabled:opacity-60"
               >
                 <PlusCircle className="h-3.5 w-3.5" />
                 Thêm ví dụ mới vào mục này
@@ -184,20 +187,20 @@ export function SaveKnowledgeModal({
         )}
 
         {dupStatus.state === 'homonym_possible' && (
-          <div className="mt-4 rounded-lg border border-[#D97706]/30 bg-[#D97706]/10 p-3.5 text-xs dark:border-[#FBBF24]/30 dark:bg-[#D97706]/15">
-            <div className="flex items-center gap-2 font-semibold text-[#B45309] dark:text-[#FCD34D]">
+          <div className="mt-4 rounded-2xl border border-[#EAAF3E]/50 bg-[#FFDB7B]/30 p-3.5 text-xs dark:border-[#FFDB7B]/40 dark:bg-[#EAAF3E]/18">
+            <div className="flex items-center gap-2 font-extrabold text-[#734A08] dark:text-[#FFE099]">
               <AlertCircle className="h-4 w-4 shrink-0" />
               Phát hiện từ đồng âm / cùng cách viết nhưng khác nghĩa
             </div>
-            <p className="mt-1 text-[#374151] dark:text-[#CBD5E1]">
-              Trong Archive đã có “{dupStatus.existing[0].meaningVi}”. Bạn có thể lưu thành mục nghĩa riêng.
+            <p className="mt-1 text-[#5C412E] dark:text-[#E8D4C2]">
+              Trong kho đã có “{dupStatus.existing[0].meaningVi}”. Bạn có thể lưu thành mục nghĩa riêng.
             </p>
-            <label className="mt-2 flex items-center gap-2 font-medium text-[#111827] dark:text-[#F3F4F6]">
+            <label className="mt-2 flex items-center gap-2 font-bold text-[#4E3629] dark:text-[#FDF3E7]">
               <input
                 type="checkbox"
                 checked={saveAsHomonym}
                 onChange={(e) => setSaveAsHomonym(e.target.checked)}
-                className="h-3.5 w-3.5 rounded accent-[#1E3A8A]"
+                className="h-3.5 w-3.5 rounded accent-[#DD5A28]"
               />
               Lưu thành mục nghĩa riêng (từ đồng âm)
             </label>
@@ -212,7 +215,7 @@ export function SaveKnowledgeModal({
         >
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="save-title" className="mb-1 block text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+              <label htmlFor="save-title" className="mb-1 block text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
                 Tên kiến thức
               </label>
               <input
@@ -220,19 +223,19 @@ export function SaveKnowledgeModal({
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 required
-                className="font-korean w-full rounded-lg border border-[#E2E6EC] bg-[#FFFFFF] px-3 py-2 text-sm text-[#111827] focus:border-[#1E3A8A] focus:outline-none dark:border-[#243044] dark:bg-[#0B0F17] dark:text-[#F3F4F6]"
+                className={`font-korean ${inputCls}`}
               />
             </div>
 
             <div>
-              <label htmlFor="save-category" className="mb-1 block text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+              <label htmlFor="save-category" className="mb-1 block text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
                 Loại dữ liệu
               </label>
               <select
                 id="save-category"
                 value={category}
                 onChange={(e) => setCategory(e.target.value as ArchiveCategory)}
-                className="w-full rounded-lg border border-[#E2E6EC] bg-[#FFFFFF] px-3 py-2 text-sm text-[#111827] focus:border-[#1E3A8A] focus:outline-none dark:border-[#243044] dark:bg-[#0B0F17] dark:text-[#F3F4F6]"
+                className={inputCls}
               >
                 {(Object.keys(CATEGORY_LABELS) as ArchiveCategory[]).map((cat) => (
                   <option key={cat} value={cat}>
@@ -244,7 +247,7 @@ export function SaveKnowledgeModal({
           </div>
 
           <div>
-            <label htmlFor="save-meaning" className="mb-1 block text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+            <label htmlFor="save-meaning" className="mb-1 block text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
               Nghĩa tiếng Việt
             </label>
             <input
@@ -252,25 +255,25 @@ export function SaveKnowledgeModal({
               value={meaningVi}
               onChange={(e) => setMeaningVi(e.target.value)}
               required
-              className="w-full rounded-lg border border-[#E2E6EC] bg-[#FFFFFF] px-3 py-2 text-sm text-[#111827] focus:border-[#1E3A8A] focus:outline-none dark:border-[#243044] dark:bg-[#0B0F17] dark:text-[#F3F4F6]"
+              className={inputCls}
             />
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label htmlFor="save-folder" className="mb-1 block text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+              <label htmlFor="save-folder" className="mb-1 block text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
                 Thư mục
               </label>
               <input
                 id="save-folder"
                 value={folder}
                 onChange={(e) => setFolder(e.target.value)}
-                className="w-full rounded-lg border border-[#E2E6EC] bg-[#FFFFFF] px-3 py-2 text-sm text-[#111827] focus:border-[#1E3A8A] focus:outline-none dark:border-[#243044] dark:bg-[#0B0F17] dark:text-[#F3F4F6]"
+                className={inputCls}
               />
             </div>
 
             <div>
-              <label htmlFor="save-tags" className="mb-1 block text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+              <label htmlFor="save-tags" className="mb-1 block text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
                 Thẻ (phân cách bằng dấu phẩy)
               </label>
               <input
@@ -278,25 +281,25 @@ export function SaveKnowledgeModal({
                 value={tagsText}
                 onChange={(e) => setTagsText(e.target.value)}
                 placeholder="topik-1, giao-tiếp"
-                className="w-full rounded-lg border border-[#E2E6EC] bg-[#FFFFFF] px-3 py-2 text-sm text-[#111827] focus:border-[#1E3A8A] focus:outline-none dark:border-[#243044] dark:bg-[#0B0F17] dark:text-[#F3F4F6]"
+                className={inputCls}
               />
             </div>
           </div>
 
           <div>
-            <span className="mb-1 block text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+            <span className="mb-1 block text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
               Mức độ quan trọng
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {([1, 2, 3] as const).map((lvl) => (
                 <button
                   key={lvl}
                   type="button"
                   onClick={() => setImportance(lvl)}
-                  className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+                  className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors ${
                     importance === lvl
-                      ? 'border-[#1E3A8A] bg-[#1E3A8A]/10 text-[#1E3A8A] dark:border-[#60A5FA] dark:bg-[#60A5FA]/20 dark:text-[#93C5FD]'
-                      : 'border-[#E2E6EC] text-[#525B6B] hover:bg-[#F3F4F6] dark:border-[#243044] dark:text-[#94A3B8]'
+                      ? 'border-[#F97940] bg-[#FEE8DD] text-[#B84A24] dark:border-[#FFB76D] dark:bg-[#523E33] dark:text-[#FFB76D]'
+                      : 'border-[#EBD8C3] text-[#735343] hover:bg-[#F9E5CC]/55 dark:border-[#523E33] dark:text-[#D8BFA9]'
                   }`}
                 >
                   {lvl === 1 ? 'Bình thường' : lvl === 2 ? 'Quan trọng' : 'Trọng tâm'}
@@ -306,7 +309,7 @@ export function SaveKnowledgeModal({
           </div>
 
           <div>
-            <label htmlFor="save-notes" className="mb-1 block text-xs font-medium text-[#374151] dark:text-[#CBD5E1]">
+            <label htmlFor="save-notes" className="mb-1 block text-xs font-bold text-[#5C412E] dark:text-[#E8D4C2]">
               Ghi chú cá nhân
             </label>
             <textarea
@@ -315,22 +318,22 @@ export function SaveKnowledgeModal({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Ví dụ: Mẹo nhớ, ngữ cảnh gặp câu này..."
-              className="w-full rounded-lg border border-[#E2E6EC] bg-[#FFFFFF] px-3 py-2 text-sm text-[#111827] focus:border-[#1E3A8A] focus:outline-none dark:border-[#243044] dark:bg-[#0B0F17] dark:text-[#F3F4F6]"
+              className={inputCls}
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 border-t border-[#E2E6EC] pt-4 dark:border-[#243044]">
+          <div className="flex items-center justify-end gap-2 border-t border-dashed border-[#EBD8C3] pt-4 dark:border-[#523E33]">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-[#E2E6EC] px-4 py-2 text-xs font-medium text-[#374151] hover:bg-[#F3F4F6] dark:border-[#243044] dark:text-[#CBD5E1] dark:hover:bg-[#1E293B]"
+              className="rounded-full border border-[#EBD8C3] bg-[#FFFFFF] px-4 py-2 text-xs font-bold text-[#5C412E] hover:bg-[#F9E5CC]/60 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2]"
             >
               Hủy
             </button>
             <button
               type="submit"
               disabled={submitting || (dupStatus.state === 'exact' && !saveAsHomonym)}
-              className="rounded-lg bg-[#1E3A8A] px-5 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#2563EB] dark:hover:bg-[#3B82F6]"
+              className="rounded-full bg-[#DD5A28] px-5 py-2 text-xs font-extrabold text-white hover:bg-[#C74B1C] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#FFB76D] dark:text-[#2E1E14]"
             >
               {submitting ? 'Đang lưu...' : 'Lưu kiến thức'}
             </button>

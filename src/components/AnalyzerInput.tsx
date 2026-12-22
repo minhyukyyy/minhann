@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { ClipboardPaste, Eraser, ImageUp, Loader2, Search } from 'lucide-react';
 import { SAMPLE_PROMPTS } from '../utils/seedData';
+import { DoodleCloudRain, DoodleSparkle, DoodleWavyDivider } from './DoodleIcons';
 
 interface AnalyzerInputProps {
   value: string;
@@ -64,18 +65,24 @@ export function AnalyzerInput({
       aria-label="Khu vực nhập nội dung phân tích"
       className={hasResult ? 'mb-6' : 'mx-auto max-w-3xl pt-8 pb-6 sm:pt-14'}
     >
-      {!hasResult && (
-        <div className="mb-8 text-center">
-          <h1 className="text-balance text-3xl font-bold tracking-tight text-[#111827] sm:text-4xl dark:text-[#F3F4F6]">
-            Phân tích tiếng Hàn chuyên sâu
+      {!hasResult ? (
+        <div className="relative mb-8 text-center">
+          <div className="mb-3 flex items-center justify-center gap-2">
+            <DoodleSparkle className="h-5 w-5" color="#ADCCD1" />
+            <DoodleCloudRain className="h-16 w-20" />
+            <DoodleSparkle className="h-4 w-4" color="#FFB76D" />
+          </div>
+          <h1 className="text-balance text-3xl font-extrabold tracking-tight text-[#4E3629] sm:text-4xl dark:text-[#FDF3E7]">
+            Học tiếng Hàn thật nhẹ nhàng cùng minhann
           </h1>
-          <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-[#525B6B] sm:text-base dark:text-[#94A3B8]">
-            Nhập bất kỳ câu, từ vựng, ngữ pháp, thành ngữ hoặc đoạn hội thoại nào. Hệ thống tự nhận diện loại nội dung, bóc tách hình thái và dựng cây cấu trúc cú pháp.
+          <DoodleWavyDivider className="mx-auto mt-3 h-3 w-44 text-[#EABD86]" />
+          <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-[#735343] sm:text-base dark:text-[#D8BFA9]">
+            Nhập bất kỳ câu, từ vựng, ngữ pháp, thành ngữ hoặc đoạn hội thoại nào. Mình sẽ bóc tách từng hình vị và vẽ cây cú pháp xinh xắn cho bạn.
           </p>
         </div>
-      )}
+      ) : null}
 
-      <div className="rounded-xl border border-[#E2E6EC] bg-[#FFFFFF] p-4 shadow-sm transition-colors focus-within:border-[#1E3A8A]/60 sm:p-5 dark:border-[#243044] dark:bg-[#131A26] dark:focus-within:border-[#60A5FA]/60">
+      <div className="rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-4 shadow-[0_8px_28px_-12px_rgba(170,105,91,0.16)] transition-all focus-within:border-[#F97940]/70 focus-within:shadow-[0_10px_32px_-12px_rgba(249,121,64,0.2)] sm:p-5 dark:border-[#523E33] dark:bg-[#2E231D] dark:focus-within:border-[#FFB76D]/70">
         <label htmlFor="hangul-input" className="sr-only">
           Nội dung tiếng Hàn cần phân tích
         </label>
@@ -89,17 +96,17 @@ export function AnalyzerInput({
           onKeyDown={handleKeyDown}
           rows={hasResult ? 2 : 4}
           placeholder="Nhập câu tiếng Hàn, từ vựng, ngữ pháp hoặc nội dung bất kỳ bạn muốn tìm hiểu..."
-          className="font-korean w-full resize-none bg-transparent text-lg leading-relaxed text-[#111827] placeholder:font-sans placeholder:text-base placeholder:text-[#7E8796] focus:outline-none sm:text-xl dark:text-[#F3F4F6] dark:placeholder:text-[#64748B]"
+          className="font-korean w-full resize-none bg-transparent text-lg font-medium leading-relaxed text-[#4E3629] placeholder:font-sans placeholder:text-base placeholder:font-normal placeholder:text-[#9A7A68] focus:outline-none sm:text-xl dark:text-[#FDF3E7] dark:placeholder:text-[#A98D77]"
         />
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E6EC] pt-3 dark:border-[#243044]">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-dashed border-[#EBD8C3] pt-3.5 dark:border-[#523E33]">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handlePaste}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E6EC] px-3 py-2 text-xs font-medium text-[#374151] transition-colors hover:bg-[#F3F4F6] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] dark:border-[#243044] dark:text-[#CBD5E1] dark:hover:bg-[#1E293B]"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#EBD8C3] bg-[#F9E5CC]/45 px-3.5 py-2 text-xs font-bold text-[#5C412E] transition-colors hover:bg-[#F9E5CC]/85 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97940] dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2] dark:hover:bg-[#523E33]"
             >
-              <ClipboardPaste className="h-3.5 w-3.5" />
+              <ClipboardPaste className="h-3.5 w-3.5 text-[#AA695B] dark:text-[#FFB76D]" />
               Dán văn bản
             </button>
 
@@ -115,7 +122,7 @@ export function AnalyzerInput({
               type="button"
               onClick={() => fileRef.current?.click()}
               disabled={isOcrLoading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E6EC] px-3 py-2 text-xs font-medium text-[#374151] transition-colors hover:bg-[#F3F4F6] disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] dark:border-[#243044] dark:text-[#CBD5E1] dark:hover:bg-[#1E293B]"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#ADCCD1]/65 bg-[#C8E4E8]/45 px-3.5 py-2 text-xs font-bold text-[#315462] transition-colors hover:bg-[#C8E4E8]/80 disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97940] dark:border-[#6C909E]/60 dark:bg-[#6C909E]/25 dark:text-[#C8E4E8] dark:hover:bg-[#6C909E]/40"
             >
               {isOcrLoading ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -130,7 +137,7 @@ export function AnalyzerInput({
                 type="button"
                 onClick={() => onChange('')}
                 aria-label="Xóa nội dung"
-                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-[#525B6B] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] dark:text-[#94A3B8] dark:hover:bg-[#1E293B] dark:hover:text-[#F3F4F6]"
+                className="inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold text-[#8C6B59] transition-colors hover:bg-[#FEE8DD]/70 hover:text-[#4E3629] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97940] dark:text-[#C9B09A] dark:hover:bg-[#3A2C24] dark:hover:text-[#FDF3E7]"
               >
                 <Eraser className="h-3.5 w-3.5" />
                 Xóa nội dung
@@ -142,7 +149,7 @@ export function AnalyzerInput({
             type="button"
             onClick={() => onAnalyze()}
             disabled={!value.trim() || isLoading}
-            className="inline-flex items-center gap-2 rounded-lg bg-[#1E3A8A] px-5 py-2 text-sm font-medium text-white transition-colors hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] focus-visible:ring-offset-2 dark:bg-[#2563EB] dark:hover:bg-[#3B82F6] dark:focus-visible:ring-offset-[#0B0F17]"
+            className="inline-flex items-center gap-2 rounded-full bg-[#DD5A28] px-6 py-2.5 text-sm font-extrabold text-white shadow-[0_6px_18px_-6px_rgba(221,90,40,0.5)] transition-all hover:bg-[#C74B1C] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97940] focus-visible:ring-offset-2 dark:bg-[#FFB76D] dark:text-[#2E1E14] dark:shadow-[0_6px_18px_-6px_rgba(255,183,109,0.4)] dark:hover:bg-[#FFC785] dark:focus-visible:ring-offset-[#231A15]"
           >
             {isLoading ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -156,23 +163,23 @@ export function AnalyzerInput({
         {(pasteFeedback || errorMessage) && (
           <div
             role="alert"
-            className="mt-3 rounded-lg border border-[#DC2626]/25 bg-[#DC2626]/5 px-3 py-2 text-xs text-[#B91C1C] dark:border-[#F87171]/30 dark:bg-[#DC2626]/15 dark:text-[#FCA5A5]"
+            className="mt-3 rounded-2xl border border-[#E8755B]/35 bg-[#FFCCCC]/45 px-4 py-2.5 text-xs font-semibold text-[#832C22] dark:border-[#E8755B]/45 dark:bg-[#E8755B]/20 dark:text-[#FFD2CC]"
           >
             {errorMessage || pasteFeedback}
           </div>
         )}
       </div>
 
-      {/* Quick sample prompts */}
-      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-[#525B6B] dark:text-[#94A3B8]">
-        <span className="font-medium">Thử nhanh:</span>
+      {/* Playful pill quick-sample chips */}
+      <div className="mt-3.5 flex flex-wrap items-center gap-2 text-xs text-[#735343] dark:text-[#D8BFA9]">
+        <span className="font-extrabold text-[#AA695B] dark:text-[#EABD86]">Thử nhanh:</span>
         {SAMPLE_PROMPTS.map((sample) => (
           <button
             key={sample.text}
             type="button"
             disabled={isLoading}
             onClick={() => onLoadSample(sample.text)}
-            className="font-korean underline decoration-[#CBD5E1] underline-offset-4 transition-colors hover:text-[#1E3A8A] hover:decoration-[#1E3A8A] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E3A8A] dark:decoration-[#334155] dark:hover:text-[#60A5FA] dark:hover:decoration-[#60A5FA]"
+            className="font-korean rounded-full border border-[#EBD8C3] bg-[#FFFDF9] px-3 py-1 font-semibold text-[#5C412E] transition-colors hover:border-[#F97940]/60 hover:bg-[#FEE8DD]/70 hover:text-[#B84A24] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97940] dark:border-[#523E33] dark:bg-[#2E231D] dark:text-[#E8D4C2] dark:hover:border-[#FFB76D]/60 dark:hover:bg-[#3A2C24] dark:hover:text-[#FFB76D]"
           >
             {sample.label}
           </button>
@@ -180,8 +187,8 @@ export function AnalyzerInput({
       </div>
 
       {!hasResult && (
-        <p className="mt-6 text-center text-xs text-[#64748B] dark:text-[#94A3B8]">
-          Dữ liệu lưu trữ cá nhân nằm trên trình duyệt (IndexedDB). Khi nhấn Phân tích hoặc OCR, nội dung sẽ được gửi tới dịch vụ Gemini AI phía máy chủ để xử lý.
+        <p className="mt-6 text-center text-xs font-medium text-[#8C6B59] dark:text-[#B89A82]">
+          Dữ liệu lưu trữ cá nhân nằm an toàn trên trình duyệt (IndexedDB) và đồng bộ khi bạn đăng nhập Google. Khi nhấn Phân tích hoặc OCR, nội dung sẽ được xử lý qua Gemini AI.
         </p>
       )}
     </section>

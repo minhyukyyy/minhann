@@ -65,28 +65,28 @@ export function InspectorDrawer({
   return (
     <aside
       aria-label="Bảng giải thích chi tiết thành phần"
-      className="fixed right-4 bottom-4 z-40 w-[calc(100vw-2rem)] max-w-sm rounded-xl border border-[#CBD5E1] bg-[#FFFFFF] p-5 shadow-xl dark:border-[#334155] dark:bg-[#131A26]"
+      className="fixed right-4 bottom-4 z-40 w-[calc(100vw-2rem)] max-w-sm rounded-3xl border border-[#EABD86] bg-[#FFFDF9] p-5 shadow-[0_14px_38px_-12px_rgba(78,54,41,0.28)] dark:border-[#6B5142] dark:bg-[#2E231D]"
     >
       <div className="flex items-start justify-between gap-3">
         <div>
           {morpheme ? (
             <>
               <span
-                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${getColorClasses(
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-bold ${getColorClasses(
                   getPosSpec(morpheme.pos)
                 )}`}
               >
                 {getPosSpec(morpheme.pos).shortCode} · {morpheme.posLabelVi}
               </span>
               <div className="mt-2 flex items-center gap-2">
-                <h3 className="font-korean text-2xl font-bold text-[#111827] dark:text-[#F3F4F6]">
+                <h3 className="font-korean text-2xl font-bold text-[#4E3629] dark:text-[#FDF3E7]">
                   {morpheme.text}
                 </h3>
                 <button
                   type="button"
                   onClick={() => speakKorean(morpheme.baseForm || morpheme.text, 'normal')}
                   aria-label={`Nghe phát âm ${morpheme.baseForm || morpheme.text}`}
-                  className="rounded-md p-1.5 text-[#525B6B] hover:bg-[#F3F4F6] dark:text-[#94A3B8] dark:hover:bg-[#1E293B]"
+                  className="rounded-full bg-[#F9E5CC]/60 p-1.5 text-[#5C412E] hover:bg-[#FEE8DD] hover:text-[#B84A24] dark:bg-[#3A2C24] dark:text-[#D8BFA9] dark:hover:bg-[#523E33]"
                 >
                   <Volume2 className="h-4 w-4" />
                 </button>
@@ -95,13 +95,13 @@ export function InspectorDrawer({
           ) : syntaxNode ? (
             <>
               <span
-                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${getColorClasses(
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-bold ${getColorClasses(
                   getSyntaxSpec(syntaxNode.role)
                 )}`}
               >
                 {getSyntaxSpec(syntaxNode.role).shortCode} · {syntaxNode.labelVi}
               </span>
-              <h3 className="font-korean mt-2 text-xl font-bold text-[#111827] dark:text-[#F3F4F6]">
+              <h3 className="font-korean mt-2 text-xl font-bold text-[#4E3629] dark:text-[#FDF3E7]">
                 {syntaxNode.koreanText}
               </h3>
             </>
@@ -111,7 +111,7 @@ export function InspectorDrawer({
           type="button"
           onClick={onClose}
           aria-label="Đóng bảng giải thích"
-          className="rounded-lg p-1 text-[#525B6B] hover:bg-[#F3F4F6] hover:text-[#111827] dark:text-[#94A3B8] dark:hover:bg-[#1E293B] dark:hover:text-[#F3F4F6]"
+          className="rounded-full p-1.5 text-[#8C6B59] hover:bg-[#FEE8DD]/70 hover:text-[#4E3629] dark:text-[#C9B09A] dark:hover:bg-[#3A2C24] dark:hover:text-[#FDF3E7]"
         >
           <X className="h-4 w-4" />
         </button>
@@ -119,58 +119,58 @@ export function InspectorDrawer({
 
       {morpheme && (
         <div className="mt-3 space-y-2.5 text-sm">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#525B6B] dark:text-[#94A3B8]">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#735343] dark:text-[#D8BFA9]">
             <span>
               Dạng gốc:{' '}
-              <strong className="font-korean font-semibold text-[#111827] dark:text-[#F3F4F6]">
+              <strong className="font-korean font-bold text-[#4E3629] dark:text-[#FDF3E7]">
                 {morpheme.baseForm}
               </strong>
             </span>
-            {morpheme.romanization && (
+            {morpheme.pronunciation && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="font-mono">{morpheme.romanization}</span>
+                <span className="font-korean font-semibold">Đọc: [{morpheme.pronunciation}]</span>
               </>
             )}
             {morpheme.topikLevel && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="tabular-nums">TOPIK {morpheme.topikLevel}</span>
+                <span className="tabular-nums font-semibold">TOPIK {morpheme.topikLevel}</span>
               </>
             )}
           </div>
 
           <div>
-            <div className="text-xs font-semibold text-[#111827] dark:text-[#F3F4F6]">
+            <div className="text-xs font-extrabold text-[#4E3629] dark:text-[#FDF3E7]">
               Nghĩa &amp; Chức năng
             </div>
-            <p className="mt-0.5 font-medium text-[#111827] dark:text-[#E2E8F0]">
+            <p className="mt-0.5 font-bold text-[#4E3629] dark:text-[#F6E9DC]">
               {morpheme.meaningVi}
             </p>
-            <p className="mt-0.5 text-xs text-[#525B6B] dark:text-[#94A3B8]">
+            <p className="mt-0.5 text-xs text-[#735343] dark:text-[#D8BFA9]">
               {morpheme.functionVi}
             </p>
           </div>
 
           <div>
-            <div className="text-xs font-semibold text-[#111827] dark:text-[#F3F4F6]">
+            <div className="text-xs font-extrabold text-[#4E3629] dark:text-[#FDF3E7]">
               Giải thích chi tiết
             </div>
-            <p className="mt-0.5 text-xs leading-relaxed text-[#374151] dark:text-[#CBD5E1]">
+            <p className="mt-0.5 text-xs leading-relaxed text-[#6B4F3E] dark:text-[#E8D4C2]">
               {morpheme.explanationVi}
             </p>
           </div>
 
           {morpheme.isContracted && morpheme.contractionNote && (
-            <div className="rounded-lg border border-[#D97706]/30 bg-[#D97706]/5 px-3 py-2 text-xs text-[#92400E] dark:border-[#FBBF24]/30 dark:bg-[#D97706]/15 dark:text-[#FDE68A]">
+            <div className="rounded-2xl border border-[#EAAF3E]/45 bg-[#FFDB7B]/30 px-3.5 py-2.5 text-xs text-[#734A08] dark:border-[#FFDB7B]/40 dark:bg-[#EAAF3E]/18 dark:text-[#FFE099]">
               <strong>Lưu ý co rút hình thái:</strong> {morpheme.contractionNote}
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-2 border-t border-[#E2E6EC] pt-3 dark:border-[#243044]">
+          <div className="flex items-center justify-end gap-2 border-t border-dashed border-[#EBD8C3] pt-3 dark:border-[#523E33]">
             {morphemeDup.state === 'exact' ? (
               <div className="flex w-full items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-[#15803D] dark:text-[#86EFAC]">
+                <span className="inline-flex items-center gap-1 text-xs font-bold text-[#43561C] dark:text-[#D4E69E]">
                   <BookmarkCheck className="h-3.5 w-3.5" />
                   Đã có trong Lưu trữ
                 </span>
@@ -178,15 +178,15 @@ export function InspectorDrawer({
                   <button
                     type="button"
                     onClick={() => onOpenExistingArchive(morphemeDup.existing)}
-                    className="rounded-md border border-[#E2E6EC] px-2.5 py-1.5 text-xs font-medium text-[#374151] hover:bg-[#F3F4F6] dark:border-[#243044] dark:text-[#CBD5E1]"
+                    className="rounded-full border border-[#EBD8C3] bg-[#FFFFFF] px-3 py-1.5 text-xs font-bold text-[#5C412E] hover:bg-[#F9E5CC]/60 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2]"
                   >
-                    Xem mục đã lưu
+                    Xem mục
                   </button>
                   {morphemeDup.hasNewExample && (
                     <button
                       type="button"
                       onClick={handleSaveMorpheme}
-                      className="rounded-md bg-[#1E3A8A] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#1D4ED8]"
+                      className="rounded-full bg-[#DD5A28] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#C74B1C] dark:bg-[#FFB76D] dark:text-[#2E1E14]"
                     >
                       Thêm ví dụ
                     </button>
@@ -197,7 +197,7 @@ export function InspectorDrawer({
               <button
                 type="button"
                 onClick={handleSaveMorpheme}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A8A] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] dark:bg-[#2563EB] dark:hover:bg-[#3B82F6]"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#DD5A28] px-4 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-[#C74B1C] dark:bg-[#FFB76D] dark:text-[#2E1E14] dark:hover:bg-[#FFC785]"
               >
                 <Bookmark className="h-3.5 w-3.5" />
                 {isGrammarMorpheme ? 'Lưu cấu trúc này' : 'Lưu từ vựng này'}
@@ -209,20 +209,22 @@ export function InspectorDrawer({
 
       {!morpheme && syntaxNode && (
         <div className="mt-3 space-y-2.5 text-sm">
-          <div className="text-xs text-[#525B6B] dark:text-[#94A3B8]">
+          <div className="text-xs font-semibold text-[#8C6B59] dark:text-[#C9B09A]">
             {syntaxNode.labelEn}
           </div>
           <div>
-            <div className="text-xs font-semibold text-[#111827] dark:text-[#F3F4F6]">
+            <div className="text-xs font-extrabold text-[#4E3629] dark:text-[#FDF3E7]">
               Ý nghĩa cụm từ
             </div>
-            <p className="mt-0.5 text-[#111827] dark:text-[#E2E8F0]">{syntaxNode.meaningVi}</p>
+            <p className="mt-0.5 font-semibold text-[#4E3629] dark:text-[#F6E9DC]">
+              {syntaxNode.meaningVi}
+            </p>
           </div>
           <div>
-            <div className="text-xs font-semibold text-[#111827] dark:text-[#F3F4F6]">
+            <div className="text-xs font-extrabold text-[#4E3629] dark:text-[#FDF3E7]">
               Vai trò trong cây cú pháp
             </div>
-            <p className="mt-0.5 text-xs leading-relaxed text-[#374151] dark:text-[#CBD5E1]">
+            <p className="mt-0.5 text-xs leading-relaxed text-[#6B4F3E] dark:text-[#E8D4C2]">
               {syntaxNode.functionVi}
             </p>
           </div>

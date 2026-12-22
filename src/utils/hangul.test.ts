@@ -11,32 +11,45 @@ import {
   normalizeStreakState,
   recordStudyReview,
 } from './streak';
+import {
+  computeSentenceTreeLayout,
+  getShortMeaning,
+  isGrammaticalPos,
+} from './treeLayout';
+import {
+  extractYouTubeVideoId,
+  formatTimestamp,
+  isClozeAnswerCorrect,
+  parseSubtitleText,
+  parseYouTubeTimedTextXml,
+} from './shadowingParser';
+import { SEED_SENTENCE_ANALYSIS } from './seedData';
 
-test('color system keeps exact required hex codes for POS and Syntax layers', () => {
-  assert.equal(POS_COLOR_MAP.noun.hex, '#2563EB');
-  assert.equal(POS_COLOR_MAP.pronoun_det.hex, '#0891B2');
-  assert.equal(POS_COLOR_MAP.verb.hex, '#16A34A');
-  assert.equal(POS_COLOR_MAP.adjective.hex, '#0D9488');
-  assert.equal(POS_COLOR_MAP.adverb.hex, '#D97706');
-  assert.equal(POS_COLOR_MAP.particle.hex, '#7C3AED');
-  assert.equal(POS_COLOR_MAP.ending.hex, '#DB2777');
-  assert.equal(POS_COLOR_MAP.affix.hex, '#EA580C');
-  assert.equal(POS_COLOR_MAP.auxiliary.hex, '#4F46E5');
-  assert.equal(POS_COLOR_MAP.conjunction.hex, '#64748B');
-  assert.equal(POS_COLOR_MAP.interjection.hex, '#A16207');
-  assert.equal(POS_COLOR_MAP.unknown.hex, '#DC2626');
+test('color system keeps exact warm pastel hex codes for POS and Syntax layers', () => {
+  assert.equal(POS_COLOR_MAP.noun.hex, '#6C909E');
+  assert.equal(POS_COLOR_MAP.pronoun_det.hex, '#ADCCD1');
+  assert.equal(POS_COLOR_MAP.verb.hex, '#9FAF64');
+  assert.equal(POS_COLOR_MAP.adjective.hex, '#77C9C5');
+  assert.equal(POS_COLOR_MAP.adverb.hex, '#EAAF3E');
+  assert.equal(POS_COLOR_MAP.particle.hex, '#F97940');
+  assert.equal(POS_COLOR_MAP.ending.hex, '#E8755B');
+  assert.equal(POS_COLOR_MAP.affix.hex, '#FEA365');
+  assert.equal(POS_COLOR_MAP.auxiliary.hex, '#B2D0B5');
+  assert.equal(POS_COLOR_MAP.conjunction.hex, '#D8B69B');
+  assert.equal(POS_COLOR_MAP.interjection.hex, '#FFB76D');
+  assert.equal(POS_COLOR_MAP.unknown.hex, '#AA695B');
 
-  assert.equal(SYNTAX_COLOR_MAP.root.hex, '#475569');
-  assert.equal(SYNTAX_COLOR_MAP.topic.hex, '#2563EB');
-  assert.equal(SYNTAX_COLOR_MAP.subject.hex, '#0891B2');
-  assert.equal(SYNTAX_COLOR_MAP.object.hex, '#7C3AED');
-  assert.equal(SYNTAX_COLOR_MAP.predicate.hex, '#16A34A');
-  assert.equal(SYNTAX_COLOR_MAP.adverbial.hex, '#D97706');
-  assert.equal(SYNTAX_COLOR_MAP.loc_time.hex, '#0EA5E9');
-  assert.equal(SYNTAX_COLOR_MAP.complement.hex, '#4F46E5');
-  assert.equal(SYNTAX_COLOR_MAP.modifier.hex, '#0D9488');
-  assert.equal(SYNTAX_COLOR_MAP.subordinate.hex, '#DB2777');
-  assert.equal(SYNTAX_COLOR_MAP.connector.hex, '#64748B');
+  assert.equal(SYNTAX_COLOR_MAP.root.hex, '#AA695B');
+  assert.equal(SYNTAX_COLOR_MAP.topic.hex, '#6C909E');
+  assert.equal(SYNTAX_COLOR_MAP.subject.hex, '#77C9C5');
+  assert.equal(SYNTAX_COLOR_MAP.object.hex, '#F97940');
+  assert.equal(SYNTAX_COLOR_MAP.predicate.hex, '#9FAF64');
+  assert.equal(SYNTAX_COLOR_MAP.adverbial.hex, '#EAAF3E');
+  assert.equal(SYNTAX_COLOR_MAP.loc_time.hex, '#ADCCD1');
+  assert.equal(SYNTAX_COLOR_MAP.complement.hex, '#B9D672');
+  assert.equal(SYNTAX_COLOR_MAP.modifier.hex, '#EFA681');
+  assert.equal(SYNTAX_COLOR_MAP.subordinate.hex, '#E8755B');
+  assert.equal(SYNTAX_COLOR_MAP.connector.hex, '#D9A373');
 
   assert.equal(getPosSpec('invalid_pos').key, 'unknown');
   assert.equal(getSyntaxSpec('invalid_role').key, 'root');
@@ -186,4 +199,84 @@ test('streak tracker increments when daily goal met and resets after missed day'
   );
   assert.equal(merged.todayCount, 4);
   assert.equal(merged.dailyGoal, 15);
+});
+
+test('tree layout produces bottom-up columns, surface spans, connectors, and phrase pills', () => {
+  const sentence = SEED_SENTENCE_ANALYSIS.sentence!;
+  const layout = computeSentenceTreeLayout(sentence.morphemes, sentence.parseTree);
+
+  assert.ok(layout.width > 300);
+  assert.ok(layout.height > 200);
+  assert.equal(layout.columns.length, sentence.morphemes.length);
+  assert.ok(layout.surfaceSpans.length >= 2);
+  assert.ok(layout.phraseBoxes.length >= 1);
+  assert.ok(layout.connectors.length >= 1);
+
+  assert.equal(isGrammaticalPos('particle'), true);
+  assert.equal(isGrammaticalPos('ending'), true);
+  assert.equal(isGrammaticalPos('affix'), true);
+  assert.equal(isGrammaticalPos('verb'), false);
+  assert.equal(isGrammaticalPos('noun'), false);
+
+  assert.equal(getShortMeaning('động từ đi lại; di chuyển (khác nhau)'), 'động từ đi lại');
+});
+
+test('shadowing parser enforces YouTube URL allowlist and parses SRT/VTT/XML subtitles', () => {
+  assert.equal(
+    extractYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'),
+    'dQw4w9WgXcQ'
+  );
+  assert.equal(extractYouTubeVideoId('https://youtu.be/dQw4w9WgXcQ?t=12'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeVideoId('https://www.youtube.com/shorts/abc123DEF45'), 'abc123DEF45');
+
+  // Reject non-YouTube domains and malformed IDs (SSRF safeguard)
+  assert.equal(extractYouTubeVideoId('https://evil.example.com/watch?v=dQw4w9WgXcQ'), null);
+  assert.equal(extractYouTubeVideoId('https://youtube.com.evil.com/watch?v=dQw4w9WgXcQ'), null);
+  assert.equal(extractYouTubeVideoId('javascript:alert(1)'), null);
+  assert.equal(extractYouTubeVideoId('http://169.254.169.254/latest/meta-data'), null);
+
+  assert.equal(formatTimestamp(42), '00:42');
+  assert.equal(formatTimestamp(3661), '1:01:01');
+
+  const srt = `1
+00:00:05,000 --> 00:00:08,500
+안녕하세요!
+
+2
+00:00:09,000 --> 00:00:13,000
+한국어를 공부해요.`;
+  const srtCues = parseSubtitleText(srt);
+  assert.equal(srtCues.length, 2);
+  assert.equal(srtCues[0].startSec, 5);
+  assert.equal(srtCues[0].text, '안녕하세요!');
+
+  const inlineCues = parseSubtitleText('[00:12] 오늘 날씨가 좋아요\n[00:17] 공원에 가요');
+  assert.equal(inlineCues.length, 2);
+  assert.equal(inlineCues[0].startSec, 12);
+  assert.equal(inlineCues[0].endSec, 17);
+
+  const ytCopyCues = parseSubtitleText('0:05\n안녕하세요 여러분\n0:12\n한국어 공부해요');
+  assert.equal(ytCopyCues.length, 2);
+  assert.equal(ytCopyCues[0].startSec, 5);
+  assert.equal(ytCopyCues[0].endSec, 12);
+  assert.equal(ytCopyCues[0].text, '안녕하세요 여러분');
+  assert.equal(ytCopyCues[1].startSec, 12);
+  assert.equal(ytCopyCues[1].text, '한국어 공부해요');
+
+  const xmlCues = parseYouTubeTimedTextXml(
+    '<transcript><text start="1.5" dur="2.2">오늘 &amp; 내일</text></transcript>'
+  );
+  assert.equal(xmlCues.length, 1);
+  assert.equal(xmlCues[0].text, '오늘 & 내일');
+
+  const srv3Cues = parseYouTubeTimedTextXml(
+    '<body><p t="2500" d="1500"><s>한국어</s> <s>공부</s></p></body>'
+  );
+  assert.equal(srv3Cues.length, 1);
+  assert.equal(srv3Cues[0].startSec, 2.5);
+  assert.equal(srv3Cues[0].text, '한국어 공부');
+
+  assert.equal(isClozeAnswerCorrect('갈 거예요.', '갈 거예요'), true);
+  assert.equal(isClozeAnswerCorrect('갈거예요', '갈 거예요'), true);
+  assert.equal(isClozeAnswerCorrect('먹어요', '갈 거예요'), false);
 });
