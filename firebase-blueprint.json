@@ -1,0 +1,271 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User preferences, daily review goal, and study streak metrics without storing PII.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "dailyGoal": {
+          "type": "number"
+        },
+        "streakCount": {
+          "type": "number"
+        },
+        "longestStreak": {
+          "type": "number"
+        },
+        "lastStudyDate": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$"
+        },
+        "todayDate": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$"
+        },
+        "todayCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "dailyGoal",
+        "streakCount",
+        "longestStreak",
+        "lastStudyDate",
+        "todayDate",
+        "todayCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ArchiveEntry": {
+      "title": "ArchiveEntry",
+      "description": "A single saved Korean learning item (word, grammar, sentence, phrase, or comparison) with spaced repetition state.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "canonicalKey": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "category": {
+          "type": "string",
+          "enum": ["vocabulary", "grammar", "sentence", "phrase", "comparison"]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "korean": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "dictionaryForm": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "meaningVi": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "meaningEn": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "romanization": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "pronunciation": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "explanationVi": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "topikLevel": {
+          "type": "number"
+        },
+        "topic": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "folder": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "tags": {
+          "type": "array"
+        },
+        "importance": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "examples": {
+          "type": "array"
+        },
+        "srs": {
+          "type": "object"
+        },
+        "clientCreatedAt": {
+          "type": "number"
+        },
+        "clientUpdatedAt": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "canonicalKey",
+        "category",
+        "title",
+        "korean",
+        "dictionaryForm",
+        "meaningVi",
+        "explanationVi",
+        "topikLevel",
+        "topic",
+        "folder",
+        "tags",
+        "importance",
+        "notes",
+        "examples",
+        "srs",
+        "clientCreatedAt",
+        "clientUpdatedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReviewAttemptRecord": {
+      "title": "ReviewAttemptRecord",
+      "description": "Immutable record of a completed spaced repetition review attempt.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "itemTitle": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "korean": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "rating": {
+          "type": "string",
+          "enum": ["again", "hard", "good", "easy"]
+        },
+        "usedHint": {
+          "type": "boolean"
+        },
+        "responseTimeMs": {
+          "type": "number"
+        },
+        "isCorrect": {
+          "type": "boolean"
+        },
+        "kind": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "userAnswer": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "correctAnswer": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "nextIntervalDays": {
+          "type": "number"
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "itemId",
+        "itemTitle",
+        "korean",
+        "rating",
+        "usedHint",
+        "responseTimeMs",
+        "isCorrect",
+        "kind",
+        "correctAnswer",
+        "nextIntervalDays",
+        "timestamp",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user study profile containing daily review goal and streak tracking."
+    },
+    "/users/{userId}/archive/{itemId}": {
+      "schema": { "$ref": "#/entities/ArchiveEntry" },
+      "description": "User-owned Korean learning archive entries with SRS state and optional analysis snapshots."
+    },
+    "/users/{userId}/history/{attemptId}": {
+      "schema": { "$ref": "#/entities/ReviewAttemptRecord" },
+      "description": "Immutable review attempt records owned by the user."
+    }
+  }
+}

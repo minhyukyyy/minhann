@@ -1,0 +1,217 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() <= 16 && val.matches('^(|\\d{4}-\\d{2}-\\d{2})$');
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'dailyGoal', 'streakCount', 'longestStreak',
+          'lastStudyDate', 'todayDate', 'todayCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'displayName', 'dailyGoal', 'streakCount', 'longestStreak',
+          'lastStudyDate', 'todayDate', 'todayCount', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && isValidOptionalString(data, 'displayName', 120)
+        && data.dailyGoal is int && data.dailyGoal >= 1 && data.dailyGoal <= 200
+        && data.streakCount is int && data.streakCount >= 0 && data.streakCount <= 10000
+        && data.longestStreak is int && data.longestStreak >= 0 && data.longestStreak <= 10000
+        && isValidDateString(data.lastStudyDate)
+        && isValidDateString(data.todayDate)
+        && data.todayCount is int && data.todayCount >= 0 && data.todayCount <= 5000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSrsState(srs) {
+      return srs is map
+        && srs.intervalDays is number && srs.intervalDays >= 0 && srs.intervalDays <= 365
+        && srs.easeFactor is number && srs.easeFactor >= 1.0 && srs.easeFactor <= 5.0
+        && srs.repetitions is int && srs.repetitions >= 0 && srs.repetitions <= 10000
+        && srs.lapses is int && srs.lapses >= 0 && srs.lapses <= 10000
+        && srs.nextReviewAt is number
+        && srs.stepIndex is int && srs.stepIndex >= 0 && srs.stepIndex <= 20
+        && srs.stability is number && srs.stability >= 0 && srs.stability <= 10000
+        && srs.mastery in ['new', 'learning', 'mastered']
+        && srs.totalReviews is int && srs.totalReviews >= 0 && srs.totalReviews <= 100000
+        && srs.correctReviews is int && srs.correctReviews >= 0 && srs.correctReviews <= 100000
+        && (!('lastRating' in srs) || srs.lastRating == null || srs.lastRating in ['again', 'hard', 'good', 'easy']);
+    }
+
+    function isValidArchiveEntry(data, userId, itemId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'canonicalKey', 'category', 'title', 'korean',
+          'dictionaryForm', 'meaningVi', 'explanationVi', 'topikLevel',
+          'topic', 'folder', 'tags', 'importance', 'notes', 'examples',
+          'srs', 'clientCreatedAt', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'canonicalKey', 'senseId', 'category', 'title', 'korean',
+          'dictionaryForm', 'meaningVi', 'meaningEn', 'romanization', 'pronunciation',
+          'explanationVi', 'topikLevel', 'topic', 'folder', 'tags', 'importance',
+          'notes', 'examples', 'wordSnapshot', 'grammarSnapshot', 'sentenceSnapshot',
+          'comparisonSnapshot', 'srs', 'clientCreatedAt', 'clientUpdatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && data.id is string && data.id == itemId && isValidId(data.id)
+        && data.canonicalKey is string && data.canonicalKey.size() <= 300
+        && isValidOptionalString(data, 'senseId', 128)
+        && data.category in ['vocabulary', 'grammar', 'sentence', 'phrase', 'comparison']
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 300
+        && data.korean is string && data.korean.size() > 0 && data.korean.size() <= 1000
+        && data.dictionaryForm is string && data.dictionaryForm.size() <= 1000
+        && data.meaningVi is string && data.meaningVi.size() > 0 && data.meaningVi.size() <= 1000
+        && isValidOptionalString(data, 'meaningEn', 1000)
+        && isValidOptionalString(data, 'romanization', 1000)
+        && isValidOptionalString(data, 'pronunciation', 1000)
+        && data.explanationVi is string && data.explanationVi.size() <= 4000
+        && data.topikLevel is int && data.topikLevel >= 1 && data.topikLevel <= 6
+        && data.topic is string && data.topic.size() <= 160
+        && data.folder is string && data.folder.size() <= 120
+        && data.tags is list && data.tags.size() <= 20 && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 64))
+        && data.importance in [1, 2, 3]
+        && data.notes is string && data.notes.size() <= 2000
+        && data.examples is list && data.examples.size() <= 20 && (data.examples.size() == 0 || data.examples[0] is map)
+        && (!('wordSnapshot' in data) || data.wordSnapshot == null || data.wordSnapshot is map)
+        && (!('grammarSnapshot' in data) || data.grammarSnapshot == null || data.grammarSnapshot is map)
+        && (!('sentenceSnapshot' in data) || data.sentenceSnapshot == null || data.sentenceSnapshot is map)
+        && (!('comparisonSnapshot' in data) || data.comparisonSnapshot == null || data.comparisonSnapshot is map)
+        && isValidSrsState(data.srs)
+        && data.clientCreatedAt is number
+        && data.clientUpdatedAt is number
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReviewAttempt(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'itemId', 'itemTitle', 'korean', 'rating', 'usedHint',
+          'responseTimeMs', 'isCorrect', 'kind', 'correctAnswer',
+          'nextIntervalDays', 'timestamp', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'itemId', 'itemTitle', 'korean', 'rating', 'usedHint',
+          'responseTimeMs', 'isCorrect', 'kind', 'userAnswer', 'correctAnswer',
+          'nextIntervalDays', 'timestamp', 'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
+        && isValidId(data.itemId)
+        && data.itemTitle is string && data.itemTitle.size() <= 300
+        && data.korean is string && data.korean.size() <= 1000
+        && data.rating in ['again', 'hard', 'good', 'easy']
+        && data.usedHint is bool
+        && data.responseTimeMs is number && data.responseTimeMs >= 0 && data.responseTimeMs <= 3600000
+        && data.isCorrect is bool
+        && data.kind is string && data.kind.size() <= 64
+        && isValidOptionalString(data, 'userAnswer', 1000)
+        && data.correctAnswer is string && data.correctAnswer.size() <= 1000
+        && data.nextIntervalDays is number && data.nextIntervalDays >= 0 && data.nextIntervalDays <= 365
+        && data.timestamp is number
+        && data.createdAt is timestamp;
+    }
+
+    // User profile (daily goal, streak, preferences — no PII stored)
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['dailyGoal', 'displayName', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['streakCount', 'longestStreak', 'lastStudyDate', 'todayDate', 'todayCount', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['dailyGoal', 'streakCount', 'longestStreak', 'lastStudyDate', 'todayDate', 'todayCount', 'displayName', 'updatedAt'])
+        );
+      allow delete: if isVerifiedOwner(userId);
+
+      // User's synced Korean learning archive
+      match /archive/{itemId} {
+        allow get: if isOwner(userId) && isValidId(itemId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(itemId)
+          && isValidArchiveEntry(incoming(), userId, itemId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(itemId)
+          && isValidArchiveEntry(incoming(), userId, itemId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'canonicalKey', 'senseId', 'category', 'title', 'korean',
+              'dictionaryForm', 'meaningVi', 'meaningEn', 'romanization',
+              'pronunciation', 'explanationVi', 'topikLevel', 'topic',
+              'folder', 'tags', 'importance', 'notes', 'examples',
+              'wordSnapshot', 'grammarSnapshot', 'sentenceSnapshot',
+              'comparisonSnapshot', 'srs', 'clientUpdatedAt', 'updatedAt'
+            ])
+          );
+        allow delete: if isVerifiedOwner(userId) && isValidId(itemId);
+      }
+
+      // Immutable review attempt records
+      match /history/{attemptId} {
+        allow get: if isOwner(userId) && isValidId(attemptId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(attemptId)
+          && isValidReviewAttempt(incoming(), userId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(attemptId);
+      }
+    }
+  }
+}
