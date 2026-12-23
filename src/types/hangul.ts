@@ -12,6 +12,7 @@ export type ContentType =
   | 'comparison'
   | 'conjugation'
   | 'question'
+  | 'collection'
   | 'other';
 
 export type POSCategory =
@@ -226,6 +227,7 @@ export interface AnalysisResult {
   vocabularyList: WordAnalysisItem[];
   grammarList: GrammarAnalysisItem[];
   generalExplanationVi?: string;
+  deepAnalyzed?: boolean;
   analyzedAt: number;
 }
 

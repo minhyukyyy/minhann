@@ -76,11 +76,15 @@ export function ReviewView({
   const [aiExplanations, setAiExplanations] = useState<Record<string, string>>({});
   const [explainingId, setExplainingId] = useState<string | null>(null);
   const [explainError, setExplainError] = useState<string | null>(null);
+  const [retryIndices, setRetryIndices] = useState<Set<number>>(() => new Set());
+  const requeuedItemIdsRef = useRef<Set<string>>(new Set());
   const cardStartRef = useRef<number>(Date.now());
 
   const queueKey = customQueue ? customQueue.map((i) => i.id).join(',') : 'default';
   useEffect(() => {
     setExercises(buildReviewSession(sessionItems, archive));
+    setRetryIndices(new Set());
+    requeuedItemIdsRef.current = new Set();
     setCurrentIndex(0);
     setRevealed(false);
     setShowHint(false);
@@ -108,12 +112,57 @@ export function ReviewView({
     }
   }, [customQueue]);
 
+  // Ref-based bridge so the keyboard shortcut hook stays unconditionally above early returns
+  const keyActionRef = useRef<{
+    active: boolean;
+    revealed: boolean;
+    onReveal: () => void;
+    onRate: (rating: ReviewRating) => void;
+  }>({
+    active: false,
+    revealed: false,
+    onReveal: () => undefined,
+    onRate: () => undefined,
+  });
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const state = keyActionRef.current;
+      if (!state.active) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+      if (e.code === 'Space' && !state.revealed) {
+        e.preventDefault();
+        state.onReveal();
+      } else if (state.revealed) {
+        if (e.key === '1') {
+          e.preventDefault();
+          state.onRate('again');
+        } else if (e.key === '2') {
+          e.preventDefault();
+          state.onRate('hard');
+        } else if (e.key === '3') {
+          e.preventDefault();
+          state.onRate('good');
+        } else if (e.key === '4') {
+          e.preventDefault();
+          state.onRate('easy');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const modeSwitcher = (
     <div className="mb-5 flex justify-center">
       <div
         role="tablist"
         aria-label="Chọn chế độ ôn tập"
-        className="inline-flex flex-wrap justify-center gap-1 rounded-full border border-[#EBD8C3] bg-[#FFFDF9] p-1.5 shadow-[0_6px_20px_-10px_rgba(170,105,91,0.16)] dark:border-[#523E33] dark:bg-[#2E231D]"
+        className="inline-flex flex-nowrap justify-center gap-1 rounded-full border border-[#EBD8C3] bg-[#FFFDF9] p-1 shadow-[0_6px_20px_-10px_rgba(170,105,91,0.16)] sm:p-1.5 dark:border-[#523E33] dark:bg-[#2E231D]"
       >
         {(
           [
@@ -131,7 +180,7 @@ export function ReviewView({
               role="tab"
               aria-selected={active}
               onClick={() => setReviewMode(tab.id)}
-              className={`inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-extrabold transition-all sm:text-sm ${
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-extrabold transition-all sm:px-5 sm:text-sm ${
                 active
                   ? 'bg-[#DD5A28] text-white shadow-[0_4px_12px_-4px_rgba(221,90,40,0.45)] dark:bg-[#FFB76D] dark:text-[#2E1E14]'
                   : 'text-[#735343] hover:bg-[#F9E5CC]/65 hover:text-[#4E3629] dark:text-[#D8BFA9] dark:hover:bg-[#3A2C24]'
@@ -147,6 +196,7 @@ export function ReviewView({
   );
 
   if (reviewMode === 'shadowing') {
+    keyActionRef.current.active = false;
     return (
       <div>
         {modeSwitcher}
@@ -156,6 +206,7 @@ export function ReviewView({
   }
 
   if (reviewMode === 'reading') {
+    keyActionRef.current.active = false;
     return (
       <div>
         {modeSwitcher}
@@ -165,6 +216,7 @@ export function ReviewView({
   }
 
   if (archive.length === 0) {
+    keyActionRef.current.active = false;
     return (
       <div>
         {modeSwitcher}
@@ -195,6 +247,8 @@ export function ReviewView({
     const freshDue = archive.filter((item) => isDueForReview(item));
     const pool = freshDue.length > 0 ? freshDue : archive.slice(0, 8);
     setExercises(buildReviewSession(pool, archive));
+    setRetryIndices(new Set());
+    requeuedItemIdsRef.current = new Set();
     setCurrentIndex(0);
     setRevealed(false);
     setShowHint(false);
@@ -233,6 +287,7 @@ export function ReviewView({
   };
 
   if (isFinished) {
+    keyActionRef.current.active = false;
     const goodCount = attempts.filter((a) => a.rating !== 'again').length;
     const missed = attempts.filter((a) => a.rating === 'again');
     const accuracy = attempts.length > 0 ? Math.round((goodCount / attempts.length) * 100) : 0;
@@ -373,6 +428,18 @@ export function ReviewView({
     wordOrderPick.length === exercise.wordBank!.length &&
     assembledSentence.replace(/\s+/g, '') === exercise.correctAnswer.replace(/\s+/g, '');
 
+  const normalizeAnswerText = (val: string) =>
+    val
+      .trim()
+      .toLowerCase()
+      .replace(/[\s.,!?;:'"()[\]~·。？！]/g, '');
+  const hasTypedAnswer = isTextInput && textInput.trim().length > 0;
+  const isTextInputCorrect =
+    hasTypedAnswer &&
+    normalizeAnswerText(textInput) === normalizeAnswerText(exercise.correctAnswer);
+
+  const isCurrentRetry = retryIndices.has(currentIndex);
+
   const handleRate = async (rating: ReviewRating) => {
     const elapsedMs = Date.now() - cardStartRef.current;
     const nextSrs = calculateNextSRS(activeItem.srs, {
@@ -402,6 +469,24 @@ export function ReviewView({
     setAttempts((prev) => [...prev, attempt]);
     await onCompleteAttempt(updatedItem, attempt);
 
+    // Re-queue forgotten ("Again") cards once within the same session for active recall
+    if (rating === 'again' && !requeuedItemIdsRef.current.has(activeItem.id)) {
+      requeuedItemIdsRef.current.add(activeItem.id);
+      const insertAt = Math.min(exercises.length, currentIndex + 3);
+      setExercises((prev) => {
+        const next = [...prev];
+        const safeIdx = Math.min(next.length, insertAt);
+        next.splice(safeIdx, 0, { ...exercise });
+        return next;
+      });
+      setRetryIndices((prev) => {
+        const next = new Set<number>();
+        prev.forEach((idx) => next.add(idx >= insertAt ? idx + 1 : idx));
+        next.add(insertAt);
+        return next;
+      });
+    }
+
     setCurrentIndex((i) => i + 1);
     setRevealed(false);
     setShowHint(false);
@@ -409,6 +494,13 @@ export function ReviewView({
     setTextInput('');
     setWordOrderPick([]);
     cardStartRef.current = Date.now();
+  };
+
+  keyActionRef.current = {
+    active: reviewMode === 'flashcard' && !isFinished,
+    revealed,
+    onReveal: () => setRevealed(true),
+    onRate: (r) => void handleRate(r),
   };
 
   const goalPct = Math.min(100, Math.round((streak.todayCount / Math.max(1, streak.dailyGoal)) * 100));
@@ -476,7 +568,14 @@ export function ReviewView({
 
       {/* Progress */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs font-bold text-[#735343] dark:text-[#D8BFA9]">
-        <span>{exercise.promptLabelVi}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span>{exercise.promptLabelVi}</span>
+          {isCurrentRetry && (
+            <span className="rounded-full bg-[#FFCCCC]/75 px-2.5 py-0.5 text-[11px] font-extrabold text-[#832C22] dark:bg-[#E8755B]/30 dark:text-[#FFD2CC]">
+              Ôn lại trong phiên
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-3">
           {customQueue && customQueue.length > 0 && (
             <button
@@ -666,7 +765,7 @@ export function ReviewView({
               className="inline-flex items-center gap-1.5 rounded-full bg-[#DD5A28] px-6 py-2.5 text-xs font-extrabold text-white shadow-[0_6px_16px_-6px_rgba(221,90,40,0.45)] hover:bg-[#C74B1C] dark:bg-[#FFB76D] dark:text-[#2E1E14]"
             >
               <Eye className="h-3.5 w-3.5" />
-              Xem đáp án
+              {hasTypedAnswer ? 'Kiểm tra & Xem đáp án' : 'Xem đáp án'}
             </button>
           )}
         </div>
@@ -684,7 +783,27 @@ export function ReviewView({
               <div className="text-xs font-bold text-[#735343] dark:text-[#D8BFA9]">
                 Đáp án chuẩn
                 {isMultipleChoice && (isOptionCorrect ? ' · Bạn chọn đúng' : ' · Bạn chọn chưa đúng')}
+                {hasTypedAnswer &&
+                  (isTextInputCorrect
+                    ? ' · Bạn gõ chính xác!'
+                    : ' · Chưa khớp, so sánh lại nhé')}
               </div>
+              {hasTypedAnswer && (
+                <div
+                  className={`mt-2 inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-bold ${
+                    isTextInputCorrect
+                      ? 'bg-[#B2D0B5]/55 text-[#315236] dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]'
+                      : 'bg-[#FFCCCC]/60 text-[#832C22] dark:bg-[#E8755B]/25 dark:text-[#FFD2CC]'
+                  }`}
+                >
+                  {isTextInputCorrect ? (
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <XCircle className="h-3.5 w-3.5" />
+                  )}
+                  <span className="font-korean">Bạn gõ: {textInput.trim()}</span>
+                </div>
+              )}
               <div className="font-korean mt-1 text-lg font-extrabold text-[#4E3629] dark:text-[#FDF3E7]">
                 {exercise.expectedDisplay}
               </div>
@@ -704,14 +823,19 @@ export function ReviewView({
                 Đánh giá mức độ ghi nhớ để tính lịch ôn tập tiếp theo:
               </div>
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                {RATING_BUTTONS.map((btn) => (
+                {RATING_BUTTONS.map((btn, idx) => (
                   <button
                     key={btn.rating}
                     type="button"
                     onClick={() => handleRate(btn.rating)}
                     className={`flex flex-col items-center rounded-full border px-3 py-2.5 transition-all active:scale-95 ${btn.cls}`}
                   >
-                    <span className="text-sm font-extrabold">{btn.label}</span>
+                    <span className="text-sm font-extrabold">
+                      {btn.label}
+                      <span className="ml-1 hidden font-mono text-[10px] opacity-60 sm:inline">
+                        [{idx + 1}]
+                      </span>
+                    </span>
                     <span className="text-[11px] font-semibold opacity-90">{btn.sub}</span>
                     <span className="mt-0.5 font-mono text-[10px] font-bold tabular-nums opacity-85">
                       {intervalPreview[btn.rating]}
@@ -719,6 +843,9 @@ export function ReviewView({
                   </button>
                 ))}
               </div>
+              <p className="mt-3 hidden text-center text-[11px] font-medium text-[#8C6B59] sm:block dark:text-[#C9B09A]">
+                Mẹo: nhấn <kbd className="rounded bg-[#F9E5CC]/80 px-1.5 py-0.5 font-mono text-[10px] dark:bg-[#3A2C24]">Space</kbd> mở đáp án · phím <kbd className="rounded bg-[#F9E5CC]/80 px-1.5 py-0.5 font-mono text-[10px] dark:bg-[#3A2C24]">1–4</kbd> đánh giá · thẻ &ldquo;Again&rdquo; sẽ tự lặp lại trong phiên.
+              </p>
             </div>
           </div>
         )}

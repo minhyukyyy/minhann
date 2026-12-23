@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bookmark, BookmarkCheck, Layers, Volume2 } from 'lucide-react';
+import { Bookmark, BookmarkCheck, Layers, Loader2, Sparkles, Volume2, X } from 'lucide-react';
 import {
   AnalysisResult,
   AnalyzerSubTab,
@@ -14,6 +14,8 @@ import { computePartialCoverage, findArchiveDuplicate } from '../utils/archiveMa
 import { getPosSpec } from '../utils/colorSystem';
 import { speakKorean } from '../utils/tts';
 import { ParseTreeViewer } from './ParseTreeViewer';
+import { WordAnalyzerView } from './WordAnalyzerView';
+import { GrammarAnalyzerView } from './GrammarAnalyzerView';
 
 interface SentenceAnalyzerViewProps {
   result: AnalysisResult;
@@ -27,6 +29,8 @@ interface SentenceAnalyzerViewProps {
   onRequestBatchSave: (drafts: SaveModalDraft[]) => void;
   onOpenExistingArchive: (item: ArchiveItem) => void;
   onAnalyzeParagraphSentence?: (text: string) => void;
+  onDeepAnalyzeAll?: () => void;
+  isDeepAnalyzing?: boolean;
   onSubTabChange?: (tab: AnalyzerSubTab) => void;
 }
 
@@ -42,11 +46,17 @@ export function SentenceAnalyzerView({
   onRequestBatchSave,
   onOpenExistingArchive,
   onAnalyzeParagraphSentence,
+  onDeepAnalyzeAll,
+  isDeepAnalyzing,
   onSubTabChange,
 }: SentenceAnalyzerViewProps) {
   const [subTab, setSubTab] = useState<AnalyzerSubTab>('overview');
+  const [detailWord, setDetailWord] = useState<WordAnalysisItem | null>(null);
+  const [detailGrammar, setDetailGrammar] = useState<GrammarAnalysisItem | null>(null);
   useEffect(() => {
     setSubTab('overview');
+    setDetailWord(null);
+    setDetailGrammar(null);
     onSubTabChange?.('overview');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result.id]);
@@ -286,12 +296,6 @@ export function SentenceAnalyzerView({
               Sát nghĩa: {sentence.literalTranslationVi}
             </p>
 
-            {sentence.actualPronunciation && (
-              <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-[#C8E4E8]/35 px-3.5 py-1 text-xs font-semibold text-[#315462] dark:bg-[#6C909E]/20 dark:text-[#C8E4E8]">
-                <span className="font-sans font-bold">Cách đọc nối âm:</span>
-                <span className="font-korean font-bold">[{sentence.actualPronunciation}]</span>
-              </div>
-            )}
           </div>
 
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
@@ -303,6 +307,26 @@ export function SentenceAnalyzerView({
               <Volume2 className="h-3.5 w-3.5 text-[#AA695B] dark:text-[#FFB76D]" />
               Nghe câu
             </button>
+            {onDeepAnalyzeAll &&
+              (result.vocabularyList.length > 0 || result.grammarList.length > 0) && (
+                <button
+                  type="button"
+                  disabled={isDeepAnalyzing}
+                  onClick={onDeepAnalyzeAll}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#ADCCD1]/80 bg-[#C8E4E8]/45 px-3.5 py-2 text-xs font-extrabold text-[#224452] transition-colors hover:bg-[#C8E4E8]/80 disabled:opacity-60 whitespace-nowrap shrink-0 dark:border-[#6C909E]/60 dark:bg-[#6C909E]/25 dark:text-[#C8E4E8]"
+                >
+                  {isDeepAnalyzing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3.5 w-3.5" />
+                  )}
+                  {isDeepAnalyzing
+                    ? 'Đang phân tích sâu...'
+                    : result.deepAnalyzed
+                      ? 'Đã phân tích chi tiết'
+                      : `Phân tích tất cả (${result.vocabularyList.length + result.grammarList.length})`}
+                </button>
+              )}
             {unsavedBatchDrafts.length > 0 && (
               <button
                 type="button"
@@ -316,11 +340,12 @@ export function SentenceAnalyzerView({
             {sentenceDupStatus.state === 'exact' ? (
               <button
                 type="button"
-                onClick={() => onOpenExistingArchive(sentenceDupStatus.existing)}
+                onClick={handleSaveSentence}
+                title="Xem hoặc cập nhật bản phân tích chi tiết câu đã lưu"
                 className="inline-flex items-center gap-1.5 rounded-full border border-[#9FAF64]/55 bg-[#B2D0B5]/45 px-4 py-2 text-xs font-extrabold text-[#315236] transition-colors hover:bg-[#B2D0B5]/65 whitespace-nowrap shrink-0 dark:border-[#B2D0B5]/50 dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]"
               >
                 <BookmarkCheck className="h-3.5 w-3.5" />
-                Đã lưu câu
+                Đã lưu · Cập nhật
               </button>
             ) : (
               <button
@@ -493,17 +518,21 @@ export function SentenceAnalyzerView({
                         </p>
                       </div>
 
-                      <div className="mt-3 flex items-center justify-between border-t border-dashed border-[#EBD8C3] pt-2.5 text-xs dark:border-[#523E33]">
-                        <span className="text-[#8C6B59] dark:text-[#C9B09A]">
-                          {w.hanjaOrigin ? `Hán: ${w.hanjaOrigin}` : w.wordFormation || w.meaningEn}
-                        </span>
+                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-dashed border-[#EBD8C3] pt-2.5 text-xs dark:border-[#523E33]">
+                        <button
+                          type="button"
+                          onClick={() => setDetailWord(w)}
+                          className="font-bold text-[#2D4F5C] hover:underline whitespace-nowrap shrink-0 dark:text-[#C8E4E8]"
+                        >
+                          Xem chi tiết →
+                        </button>
                         {dup.state === 'exact' ? (
                           <button
                             type="button"
-                            onClick={() => onOpenExistingArchive(dup.existing)}
+                            onClick={() => handleSaveWord(w)}
                             className="rounded-full bg-[#B2D0B5]/45 px-3 py-1 font-bold text-[#315236] hover:bg-[#B2D0B5]/70 whitespace-nowrap shrink-0 dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]"
                           >
-                            Đã lưu
+                            Đã lưu · Cập nhật
                           </button>
                         ) : (
                           <button
@@ -633,23 +662,32 @@ export function SentenceAnalyzerView({
                           {g.pattern}
                         </h4>
                       </div>
-                      {dup.state === 'exact' ? (
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => onOpenExistingArchive(dup.existing)}
-                          className="rounded-full bg-[#B2D0B5]/45 px-3 py-1 text-xs font-bold text-[#315236] hover:bg-[#B2D0B5]/70 whitespace-nowrap shrink-0 dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]"
+                          onClick={() => setDetailGrammar(g)}
+                          className="rounded-full bg-[#C8E4E8]/50 px-2.5 py-1 text-xs font-bold text-[#2D4F5C] hover:bg-[#C8E4E8]/80 whitespace-nowrap dark:bg-[#6C909E]/25 dark:text-[#C8E4E8]"
                         >
-                          Đã lưu
+                          Chi tiết
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleSaveGrammar(g)}
-                          className="rounded-full bg-[#FEE8DD] px-3 py-1 text-xs font-bold text-[#B84A24] hover:bg-[#FBC9AE]/75 whitespace-nowrap shrink-0 dark:bg-[#3A2C24] dark:text-[#FFB76D]"
-                        >
-                          Lưu ngữ pháp
-                        </button>
-                      )}
+                        {dup.state === 'exact' ? (
+                          <button
+                            type="button"
+                            onClick={() => handleSaveGrammar(g)}
+                            className="rounded-full bg-[#B2D0B5]/45 px-3 py-1 text-xs font-bold text-[#315236] hover:bg-[#B2D0B5]/70 whitespace-nowrap shrink-0 dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]"
+                          >
+                            Cập nhật
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleSaveGrammar(g)}
+                            className="rounded-full bg-[#FEE8DD] px-3 py-1 text-xs font-bold text-[#B84A24] hover:bg-[#FBC9AE]/75 whitespace-nowrap shrink-0 dark:bg-[#3A2C24] dark:text-[#FFB76D]"
+                          >
+                            Lưu
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <p className="mt-2 inline-block rounded-full bg-[#F9E5CC]/55 px-3 py-0.5 font-mono text-xs font-bold text-[#5C412E] dark:bg-[#3A2C24] dark:text-[#F6E2C7]">
@@ -699,6 +737,79 @@ export function SentenceAnalyzerView({
               );
             })
           )}
+        </div>
+      )}
+
+      {/* Full Detail Modal for clicked Vocabulary / Grammar inside a sentence */}
+      {(detailWord || detailGrammar) && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[#231A15]/45 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => {
+            setDetailWord(null);
+            setDetailGrammar(null);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[88vh] w-full max-w-4xl overflow-y-auto rounded-3xl border border-[#EBD8C3] bg-[#FFF8F0] p-4 shadow-2xl sm:p-5 dark:border-[#523E33] dark:bg-[#231A15]"
+          >
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-[#735343] dark:text-[#D8BFA9]">
+                Chi tiết kiến thức trong câu
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setDetailWord(null);
+                  setDetailGrammar(null);
+                }}
+                aria-label="Đóng chi tiết"
+                className="rounded-full p-1.5 text-[#8C6B59] hover:bg-[#FEE8DD]/70 dark:text-[#D8BFA9] dark:hover:bg-[#3A2C24]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {detailWord && (
+              <WordAnalyzerView
+                result={{
+                  id: `inline-w-${detailWord.id}`,
+                  inputRaw: detailWord.dictionaryForm,
+                  detectedLanguage: 'Korean',
+                  contentType: 'word',
+                  contentTypeLabelVi: 'Từ vựng (Word)',
+                  confidence: 'high',
+                  wordDetail: detailWord,
+                  vocabularyList: [],
+                  grammarList: [],
+                  analyzedAt: result.analyzedAt,
+                }}
+                archive={archive}
+                onRequestSave={onRequestSave}
+                onOpenExistingArchive={onOpenExistingArchive}
+              />
+            )}
+            {detailGrammar && (
+              <GrammarAnalyzerView
+                result={{
+                  id: `inline-g-${detailGrammar.id}`,
+                  inputRaw: detailGrammar.pattern,
+                  detectedLanguage: 'Korean',
+                  contentType: 'grammar',
+                  contentTypeLabelVi: 'Ngữ pháp (Grammar)',
+                  confidence: 'high',
+                  grammarDetail: detailGrammar,
+                  vocabularyList: [],
+                  grammarList: [],
+                  analyzedAt: result.analyzedAt,
+                }}
+                archive={archive}
+                onRequestSave={onRequestSave}
+                onOpenExistingArchive={onOpenExistingArchive}
+              />
+            )}
+          </div>
         </div>
       )}
     </div>

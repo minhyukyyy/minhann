@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { ClipboardPaste, Eraser, ImageUp, Loader2, Search } from 'lucide-react';
+import React from 'react';
+import { Eraser, Loader2, Search } from 'lucide-react';
 import { SAMPLE_PROMPTS } from '../utils/seedData';
 import { DoodleCloudRain, DoodleSparkle, DoodleWavyDivider } from './DoodleIcons';
 
@@ -9,8 +9,6 @@ interface AnalyzerInputProps {
   onAnalyze: (textOverride?: string) => void;
   onLoadSample: (text: string) => void;
   isLoading: boolean;
-  isOcrLoading: boolean;
-  onOcrFile: (file: File) => void;
   errorMessage?: string | null;
   hasResult: boolean;
 }
@@ -21,36 +19,9 @@ export function AnalyzerInput({
   onAnalyze,
   onLoadSample,
   isLoading,
-  isOcrLoading,
-  onOcrFile,
   errorMessage,
   hasResult,
 }: AnalyzerInputProps) {
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [pasteFeedback, setPasteFeedback] = useState<string | null>(null);
-
-  const handlePaste = async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      if (text) {
-        onChange(text);
-        setPasteFeedback(null);
-      } else {
-        setPasteFeedback('Clipboard hiện đang trống.');
-      }
-    } catch {
-      setPasteFeedback('Trình duyệt không cho phép đọc clipboard tự động. Hãy dùng Ctrl/Cmd + V.');
-    }
-  };
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      onOcrFile(file);
-    }
-    e.target.value = '';
-  };
-
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault();
@@ -77,7 +48,7 @@ export function AnalyzerInput({
           </h1>
           <DoodleWavyDivider className="mx-auto mt-3 h-3 w-44 text-[#EABD86]" />
           <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-[#735343] sm:text-base dark:text-[#D8BFA9]">
-            Nhập bất kỳ câu, từ vựng, ngữ pháp, thành ngữ hoặc đoạn hội thoại nào. Mình sẽ bóc tách từng hình vị và vẽ cây cú pháp xinh xắn cho bạn.
+            Nhập câu dài, từ vựng, ngữ pháp, thành ngữ hoặc nhiều từ/cấu trúc cùng lúc (cách nhau bằng dấu phẩy hoặc xuống dòng) để phân tích chi tiết.
           </p>
         </div>
       ) : null}
@@ -89,49 +60,15 @@ export function AnalyzerInput({
         <textarea
           id="hangul-input"
           value={value}
-          onChange={(e) => {
-            onChange(e.target.value);
-            if (pasteFeedback) setPasteFeedback(null);
-          }}
+          onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
           rows={hasResult ? 2 : 4}
-          placeholder="Nhập câu tiếng Hàn, từ vựng, ngữ pháp hoặc nội dung bất kỳ bạn muốn tìm hiểu..."
+          placeholder="Nhập câu tiếng Hàn, từ vựng, ngữ pháp hoặc danh sách nhiều từ/cấu trúc cách nhau bằng dấu phẩy..."
           className="font-korean w-full resize-none bg-transparent text-lg font-medium leading-relaxed text-[#4E3629] placeholder:font-sans placeholder:text-base placeholder:font-normal placeholder:text-[#9A7A68] focus:outline-none sm:text-xl dark:text-[#FDF3E7] dark:placeholder:text-[#A98D77]"
         />
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-dashed border-[#EBD8C3] pt-3.5 dark:border-[#523E33]">
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handlePaste}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#EBD8C3] bg-[#F9E5CC]/45 px-3.5 py-2 text-xs font-bold text-[#5C412E] transition-colors hover:bg-[#F9E5CC]/85 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97940] dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2] dark:hover:bg-[#523E33]"
-            >
-              <ClipboardPaste className="h-3.5 w-3.5 text-[#AA695B] dark:text-[#FFB76D]" />
-              Dán văn bản
-            </button>
-
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              onChange={handleFileChange}
-              className="sr-only"
-              aria-label="Chọn hình ảnh để trích xuất tiếng Hàn bằng OCR"
-            />
-            <button
-              type="button"
-              onClick={() => fileRef.current?.click()}
-              disabled={isOcrLoading}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#ADCCD1]/65 bg-[#C8E4E8]/45 px-3.5 py-2 text-xs font-bold text-[#315462] transition-colors hover:bg-[#C8E4E8]/80 disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97940] dark:border-[#6C909E]/60 dark:bg-[#6C909E]/25 dark:text-[#C8E4E8] dark:hover:bg-[#6C909E]/40"
-            >
-              {isOcrLoading ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <ImageUp className="h-3.5 w-3.5" />
-              )}
-              {isOcrLoading ? 'Đang quét OCR...' : 'Ảnh / OCR'}
-            </button>
-
             {value && (
               <button
                 type="button"
@@ -160,12 +97,12 @@ export function AnalyzerInput({
           </button>
         </div>
 
-        {(pasteFeedback || errorMessage) && (
+        {errorMessage && (
           <div
             role="alert"
             className="mt-3 rounded-2xl border border-[#E8755B]/35 bg-[#FFCCCC]/45 px-4 py-2.5 text-xs font-semibold text-[#832C22] dark:border-[#E8755B]/45 dark:bg-[#E8755B]/20 dark:text-[#FFD2CC]"
           >
-            {errorMessage || pasteFeedback}
+            {errorMessage}
           </div>
         )}
       </div>
@@ -188,7 +125,7 @@ export function AnalyzerInput({
 
       {!hasResult && (
         <p className="mt-6 text-center text-xs font-medium text-[#8C6B59] dark:text-[#B89A82]">
-          Dữ liệu lưu trữ cá nhân nằm an toàn trên trình duyệt (IndexedDB) và đồng bộ khi bạn đăng nhập Google. Khi nhấn Phân tích hoặc OCR, nội dung sẽ được xử lý qua Gemini AI.
+          Dữ liệu lưu trữ cá nhân nằm an toàn trên trình duyệt (IndexedDB) và đồng bộ khi bạn đăng nhập Google. Khi nhấn Phân tích hoặc nghe phát âm AI, nội dung sẽ được xử lý qua Gemini AI.
         </p>
       )}
     </section>

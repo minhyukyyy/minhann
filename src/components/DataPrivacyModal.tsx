@@ -195,7 +195,7 @@ export function DataPrivacyModal({
             Minh bạch về quyền riêng tư
           </div>
           <p className="mt-1">
-            Dữ liệu đám mây chỉ thuộc quyền truy cập riêng của tài khoản bạn. Khi dùng <strong>Phân tích</strong>, <strong>OCR ảnh</strong> hoặc <strong>Giải thích bằng AI</strong>, nội dung gửi đi được xử lý qua Gemini AI.
+            Dữ liệu đám mây chỉ thuộc quyền truy cập riêng của tài khoản bạn. Khi dùng <strong>Phân tích</strong>, <strong>Đọc phát âm AI</strong> hoặc <strong>Giải thích bằng AI</strong>, nội dung gửi đi được xử lý qua Gemini AI.
           </p>
         </div>
 

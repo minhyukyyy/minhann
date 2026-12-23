@@ -157,7 +157,7 @@ export function HelpModal({ theme, onToggleTheme, onClose }: HelpModalProps) {
           </div>
           <ul className="space-y-2 text-xs leading-relaxed text-[#4E3629] dark:text-[#E8D4C2]">
             <li>
-              <strong>1. Phân tích:</strong> Nhập câu, từ, ngữ pháp, thành ngữ hoặc tải ảnh OCR rồi nhấn <strong>Phân tích</strong> (hoặc <kbd className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] dark:bg-[#2E231D]">Ctrl/Cmd + Enter</kbd>).
+              <strong>1. Phân tích:</strong> Nhập câu, từ vựng, ngữ pháp, thành ngữ hoặc danh sách nhiều từ/ngữ pháp rồi nhấn <strong>Phân tích</strong> (hoặc <kbd className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] dark:bg-[#2E231D]">Ctrl/Cmd + Enter</kbd>).
             </li>
             <li>
               <strong>2. Cây cú pháp tương tác:</strong> Nhấn trực tiếp vào từng hình vị hoặc nhãn cụm bên dưới sơ đồ cây để mở thẻ giải thích gồm <em>Định nghĩa</em>, <em>Các ví dụ</em> và <em>Khám phá liên quan</em>, rồi bấm <strong>Thêm vào Luyện tập</strong> để lưu.

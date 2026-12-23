@@ -26,7 +26,7 @@ import {
   isGrammaticalPos,
   MORPHEME_TOP_Y,
 } from '../utils/treeLayout';
-import { speakKorean } from '../utils/tts';
+import { hasSpecialPronunciation, speakKorean } from '../utils/tts';
 
 interface ParseTreeViewerProps {
   morphemes: Morpheme[];
@@ -515,11 +515,15 @@ export function ParseTreeViewer({
                 {activeMorpheme ? (
                   <>
                     <p>{activeMorpheme.explanationVi}</p>
-                    {activeMorpheme.pronunciation && (
-                      <p className="font-korean rounded-xl bg-[#C8E4E8]/35 px-3 py-2 text-[#315462] dark:bg-[#6C909E]/20 dark:text-[#C8E4E8]">
-                        <strong>Cách đọc nối âm:</strong> [{activeMorpheme.pronunciation}]
-                      </p>
-                    )}
+                    {!isGrammarMorpheme &&
+                      hasSpecialPronunciation(
+                        activeMorpheme.baseForm || activeMorpheme.text,
+                        activeMorpheme.pronunciation
+                      ) && (
+                        <p className="font-korean rounded-xl bg-[#C8E4E8]/35 px-3 py-2 text-[#315462] dark:bg-[#6C909E]/20 dark:text-[#C8E4E8]">
+                          <strong>Hướng dẫn phát âm:</strong> [{activeMorpheme.pronunciation}]
+                        </p>
+                      )}
                     {activeMorpheme.isContracted && activeMorpheme.contractionNote && (
                       <p className="rounded-xl bg-[#FFDB7B]/30 px-3 py-2 text-[#734A08] dark:bg-[#EAAF3E]/18 dark:text-[#FFE099]">
                         <strong>Lưu ý co rút hình thái:</strong> {activeMorpheme.contractionNote}

@@ -1,14 +1,15 @@
-import { Bookmark, BookmarkCheck, Volume2 } from 'lucide-react';
+import { Bookmark, BookmarkCheck, RefreshCw, Volume2 } from 'lucide-react';
 import { AnalysisResult, ArchiveItem, SaveModalDraft } from '../types/hangul';
 import { findArchiveDuplicate } from '../utils/archiveMatch';
 import { getColorClasses, getPosSpec } from '../utils/colorSystem';
-import { speakKorean } from '../utils/tts';
+import { hasSpecialPronunciation, speakKorean } from '../utils/tts';
 
 interface WordAnalyzerViewProps {
   result: AnalysisResult;
   archive: ArchiveItem[];
   onRequestSave: (draft: SaveModalDraft) => void;
   onOpenExistingArchive: (item: ArchiveItem) => void;
+  onReanalyzeDeep?: (text: string) => void;
 }
 
 export function WordAnalyzerView({
@@ -16,6 +17,7 @@ export function WordAnalyzerView({
   archive,
   onRequestSave,
   onOpenExistingArchive,
+  onReanalyzeDeep,
 }: WordAnalyzerViewProps) {
   const w = result.wordDetail!;
   const posSpec = getPosSpec(w.pos);
@@ -82,14 +84,27 @@ export function WordAnalyzerView({
             <h2 className="font-korean mt-3 text-4xl font-bold text-[#4E3629] dark:text-[#FDF3E7]">
               {w.dictionaryForm}
             </h2>
-            {(w.pronunciation || w.hangulReading) && (
-              <div className="mt-2.5 inline-flex items-center gap-2 rounded-full bg-[#C8E4E8]/35 px-3.5 py-1 text-xs font-semibold text-[#315462] dark:bg-[#6C909E]/20 dark:text-[#C8E4E8]">
-                <span>Cách đọc nối âm:</span>
-                <span className="font-korean font-bold">
-                  [{w.pronunciation || w.hangulReading}]
-                </span>
-              </div>
-            )}
+            {(w.pronunciation || w.hangulReading) && (() => {
+              const guideText = w.pronunciation || w.hangulReading || '';
+              const isSpecial = hasSpecialPronunciation(w.dictionaryForm, guideText);
+              return (
+                <div
+                  className={`mt-2.5 inline-flex flex-wrap items-center gap-2 rounded-full px-3.5 py-1 text-xs font-semibold ${
+                    isSpecial
+                      ? 'bg-[#C8E4E8]/55 text-[#224452] dark:bg-[#6C909E]/28 dark:text-[#D5EDF1]'
+                      : 'bg-[#F9E5CC]/45 text-[#6B4F3E] dark:bg-[#3A2C24] dark:text-[#D8BFA9]'
+                  }`}
+                >
+                  <span>Hướng dẫn phát âm:</span>
+                  <span className="font-korean font-bold">[{guideText}]</span>
+                  {isSpecial && (
+                    <span className="rounded-full bg-[#FFFDF9]/85 px-2 py-0.5 text-[10px] font-extrabold text-[#B84A24] dark:bg-[#2E231D] dark:text-[#FFB76D]">
+                      Có nối / biến âm
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
 
             <p className="mt-3 text-xl font-extrabold text-[#4E3629] dark:text-[#FDF3E7]">
               {w.meaningVi}
@@ -106,14 +121,25 @@ export function WordAnalyzerView({
               <Volume2 className="h-3.5 w-3.5 text-[#AA695B] dark:text-[#FFB76D]" />
               Nghe
             </button>
+            {onReanalyzeDeep && (
+              <button
+                type="button"
+                onClick={() => onReanalyzeDeep(w.dictionaryForm)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#ADCCD1]/80 bg-[#C8E4E8]/40 px-3.5 py-2 text-xs font-bold text-[#2D4F5C] hover:bg-[#C8E4E8]/75 whitespace-nowrap dark:border-[#6C909E]/55 dark:bg-[#6C909E]/20 dark:text-[#C8E4E8]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Phân tích sâu lại
+              </button>
+            )}
             {dup.state === 'exact' ? (
               <button
                 type="button"
-                onClick={() => onOpenExistingArchive(dup.existing)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#9FAF64]/55 bg-[#B2D0B5]/45 px-4 py-2 text-xs font-extrabold text-[#315236] whitespace-nowrap dark:border-[#B2D0B5]/50 dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]"
+                onClick={handleSave}
+                title="Xem hoặc cập nhật bản phân tích chi tiết vào mục đã lưu"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#9FAF64]/55 bg-[#B2D0B5]/45 px-4 py-2 text-xs font-extrabold text-[#315236] hover:bg-[#B2D0B5]/70 whitespace-nowrap dark:border-[#B2D0B5]/50 dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]"
               >
                 <BookmarkCheck className="h-3.5 w-3.5" />
-                Đã lưu
+                Đã lưu · Cập nhật
               </button>
             ) : (
               <button

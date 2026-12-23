@@ -2,7 +2,7 @@ import { Bookmark, BookmarkCheck, Volume2, X } from 'lucide-react';
 import { ArchiveItem, Morpheme, SaveModalDraft, SyntaxNode } from '../types/hangul';
 import { findArchiveDuplicate } from '../utils/archiveMatch';
 import { getColorClasses, getPosSpec, getSyntaxSpec } from '../utils/colorSystem';
-import { speakKorean } from '../utils/tts';
+import { hasSpecialPronunciation, speakKorean } from '../utils/tts';
 
 interface InspectorDrawerProps {
   morpheme: Morpheme | null;
@@ -126,12 +126,15 @@ export function InspectorDrawer({
                 {morpheme.baseForm}
               </strong>
             </span>
-            {morpheme.pronunciation && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="font-korean font-semibold">Đọc: [{morpheme.pronunciation}]</span>
-              </>
-            )}
+            {!isGrammarMorpheme &&
+              hasSpecialPronunciation(morpheme.baseForm || morpheme.text, morpheme.pronunciation) && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-korean font-semibold">
+                    Hướng dẫn phát âm: [{morpheme.pronunciation}]
+                  </span>
+                </>
+              )}
             {morpheme.topikLevel && (
               <>
                 <span aria-hidden="true">·</span>

@@ -50,6 +50,7 @@ import { SentenceAnalyzerView } from './components/SentenceAnalyzerView';
 import { WordAnalyzerView } from './components/WordAnalyzerView';
 import { GrammarAnalyzerView } from './components/GrammarAnalyzerView';
 import { ComparisonAnalyzerView } from './components/ComparisonAnalyzerView';
+import { MultiItemAnalyzerView } from './components/MultiItemAnalyzerView';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { SaveKnowledgeModal } from './components/SaveKnowledgeModal';
 import { BatchSaveModal } from './components/BatchSaveModal';
@@ -59,25 +60,13 @@ import { ReviewView } from './components/ReviewView';
 import { DataPrivacyModal } from './components/DataPrivacyModal';
 import { HelpModal } from './components/HelpModal';
 import { DoodleWavyDivider } from './components/DoodleIcons';
+import { subscribeTtsEvents } from './utils/tts';
 
 function readInitialTheme(): ThemeMode {
   if (typeof window === 'undefined') return 'light';
   const saved = window.localStorage.getItem('hangul_ai_theme');
   if (saved === 'dark' || saved === 'light') return saved;
   return 'light';
-}
-
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      const base64 = result.includes(',') ? result.split(',')[1] : result;
-      resolve(base64);
-    };
-    reader.onerror = () => reject(reader.error ?? new Error('Không thể đọc tệp ảnh.'));
-    reader.readAsDataURL(file);
-  });
 }
 
 export default function App() {
@@ -88,7 +77,7 @@ export default function App() {
     SEED_SENTENCE_ANALYSIS
   );
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [isOcrLoading, setIsOcrLoading] = useState(false);
+  const [isDeepAnalyzing, setIsDeepAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
 
   const [selectedMorpheme, setSelectedMorpheme] = useState<Morpheme | null>(null);
@@ -131,6 +120,15 @@ export default function App() {
         window.clearTimeout(toastTimerRef.current);
       }
     };
+  }, []);
+
+  // Surface Gemini AI TTS playback/connection errors as clean toast notifications
+  useEffect(() => {
+    return subscribeTtsEvents((evt) => {
+      if (evt.type === 'error' && evt.message) {
+        showToast(evt.message);
+      }
+    });
   }, []);
 
   useEffect(() => {
@@ -340,30 +338,60 @@ export default function App() {
     }
   };
 
-  const handleOcrFile = async (file: File) => {
+  const handleDeepAnalyzeAll = async () => {
+    if (!analysisResult?.sentence) return;
+    const words = analysisResult.vocabularyList.map((w) => w.dictionaryForm || w.word).filter(Boolean);
+    const grammars = analysisResult.grammarList.map((g) => g.pattern).filter(Boolean);
+    if (words.length === 0 && grammars.length === 0) {
+      showToast('Chưa có từ vựng hoặc ngữ pháp nào để phân tích sâu.');
+      return;
+    }
+
+    setIsDeepAnalyzing(true);
     setAnalyzeError(null);
-    setIsOcrLoading(true);
     try {
-      const base64 = await fileToBase64(file);
-      const resp = await fetch('/api/ocr', {
+      const resp = await fetch('/api/analyze-deep-batch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mimeType: file.type, data: base64 }),
+        body: JSON.stringify({
+          words,
+          grammars,
+          sentenceContext: analysisResult.sentence.original,
+        }),
       });
       const data = await resp.json();
       if (!resp.ok) {
-        throw new Error(data.error || 'Không thể trích xuất văn bản từ hình ảnh.');
+        throw new Error(data.error || 'Không thể phân tích chi tiết toàn bộ mục.');
       }
-      if (data.text) {
-        setInputText(data.text);
-        showToast('Đã trích xuất tiếng Hàn từ ảnh. Nhấn Phân tích để bóc tách.');
-      } else {
-        setAnalyzeError('Không phát hiện văn bản tiếng Hàn rõ ràng trong hình ảnh này.');
-      }
+
+      const nextVocab =
+        Array.isArray(data.vocabularyList) && data.vocabularyList.length > 0
+          ? data.vocabularyList
+          : analysisResult.vocabularyList;
+      const nextGrammar =
+        Array.isArray(data.grammarList) && data.grammarList.length > 0
+          ? data.grammarList
+          : analysisResult.grammarList;
+
+      setAnalysisResult((prev) =>
+        prev
+          ? {
+              ...prev,
+              vocabularyList: nextVocab,
+              grammarList: nextGrammar,
+              deepAnalyzed: true,
+            }
+          : prev
+      );
+      showToast(
+        `Đã phân tích sâu ${nextVocab.length} từ vựng & ${nextGrammar.length} ngữ pháp. Bạn có thể lưu hoặc cập nhật ngay.`
+      );
     } catch (err) {
-      setAnalyzeError(err instanceof Error ? err.message : 'Lỗi xử lý OCR.');
+      const msg = err instanceof Error ? err.message : 'Lỗi kết nối khi phân tích sâu.';
+      showToast(msg);
+      setAnalyzeError(msg);
     } finally {
-      setIsOcrLoading(false);
+      setIsDeepAnalyzing(false);
     }
   };
 
@@ -429,6 +457,44 @@ export default function App() {
     setArchive((prev) => [updated, ...prev.filter((x) => x.id !== updated.id)]);
     syncItemToCloudIfSignedIn(updated);
     showToast(`Đã thêm ví dụ mới vào “${existing.korean}”.`);
+  };
+
+  const handleUpdateExistingSnapshot = async (
+    existingId: string,
+    draft: SaveModalDraft,
+    notes: string
+  ) => {
+    const existing = archive.find((item) => item.id === existingId);
+    if (!existing) return;
+    const seen = new Set(existing.examples.map((ex) => ex.korean.replace(/\s+/g, '')));
+    const mergedExamples = [...existing.examples];
+    for (const ex of draft.examples) {
+      const norm = ex.korean.replace(/\s+/g, '');
+      if (norm && !seen.has(norm)) {
+        mergedExamples.push(ex);
+        seen.add(norm);
+      }
+    }
+    const updated: ArchiveItem = {
+      ...existing,
+      meaningVi: draft.meaningVi || existing.meaningVi,
+      meaningEn: draft.meaningEn || existing.meaningEn,
+      pronunciation: draft.pronunciation || existing.pronunciation,
+      explanationVi: draft.explanationVi || existing.explanationVi,
+      topikLevel: draft.topikLevel || existing.topikLevel,
+      topic: draft.topic || existing.topic,
+      examples: mergedExamples,
+      wordSnapshot: draft.wordSnapshot ?? existing.wordSnapshot,
+      grammarSnapshot: draft.grammarSnapshot ?? existing.grammarSnapshot,
+      sentenceSnapshot: draft.sentenceSnapshot ?? existing.sentenceSnapshot,
+      comparisonSnapshot: draft.comparisonSnapshot ?? existing.comparisonSnapshot,
+      notes: notes ? (existing.notes ? `${existing.notes}\n${notes}` : notes) : existing.notes,
+      updatedAt: Date.now(),
+    };
+    await saveArchiveItem(updated);
+    setArchive((prev) => [updated, ...prev.filter((x) => x.id !== updated.id)]);
+    syncItemToCloudIfSignedIn(updated);
+    showToast(`Đã cập nhật bản phân tích chi tiết cho “${existing.korean}”.`);
   };
 
   const handleDeleteArchiveItem = async (id: string) => {
@@ -661,8 +727,6 @@ export default function App() {
               onAnalyze={handleAnalyze}
               onLoadSample={handleLoadSample}
               isLoading={isAnalyzing}
-              isOcrLoading={isOcrLoading}
-              onOcrFile={handleOcrFile}
               errorMessage={analyzeError}
               hasResult={Boolean(analysisResult)}
             />
@@ -691,6 +755,8 @@ export default function App() {
                     onRequestBatchSave={setBatchDrafts}
                     onOpenExistingArchive={handleOpenExistingArchive}
                     onAnalyzeParagraphSentence={(txt) => void handleAnalyze(txt)}
+                    onDeepAnalyzeAll={() => void handleDeepAnalyzeAll()}
+                    isDeepAnalyzing={isDeepAnalyzing}
                     onSubTabChange={setSentenceSubTab}
                   />
                 ) : analysisResult.wordDetail ? (
@@ -699,6 +765,7 @@ export default function App() {
                     archive={archive}
                     onRequestSave={setSaveDraft}
                     onOpenExistingArchive={handleOpenExistingArchive}
+                    onReanalyzeDeep={(txt) => void handleAnalyze(txt)}
                   />
                 ) : analysisResult.grammarDetail ? (
                   <GrammarAnalyzerView
@@ -707,6 +774,7 @@ export default function App() {
                     onRequestSave={setSaveDraft}
                     onOpenExistingArchive={handleOpenExistingArchive}
                     onPracticeGrammar={(item) => handleStartReview([item])}
+                    onReanalyzeDeep={(txt) => void handleAnalyze(txt)}
                   />
                 ) : analysisResult.comparisonDetail ? (
                   <ComparisonAnalyzerView
@@ -714,6 +782,18 @@ export default function App() {
                     archive={archive}
                     onRequestSave={setSaveDraft}
                     onOpenExistingArchive={handleOpenExistingArchive}
+                  />
+                ) : analysisResult.contentType === 'collection' ||
+                  analysisResult.vocabularyList.length > 0 ||
+                  analysisResult.grammarList.length > 0 ? (
+                  <MultiItemAnalyzerView
+                    result={analysisResult}
+                    archive={archive}
+                    onRequestSave={setSaveDraft}
+                    onRequestBatchSave={setBatchDrafts}
+                    onOpenExistingArchive={handleOpenExistingArchive}
+                    onPracticeGrammar={(item) => handleStartReview([item])}
+                    onReanalyzeDeep={(txt) => void handleAnalyze(txt)}
                   />
                 ) : (
                   <div className="rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-6 text-sm leading-relaxed text-[#6B4F3E] shadow-[0_6px_24px_-10px_rgba(170,105,91,0.14)] dark:border-[#523E33] dark:bg-[#2E231D] dark:text-[#E8D4C2]">
@@ -785,6 +865,7 @@ export default function App() {
           onClose={() => setSaveDraft(null)}
           onSaveNew={handleSaveNewItem}
           onAddExampleToExisting={handleAddExampleToExisting}
+          onUpdateExistingSnapshot={handleUpdateExistingSnapshot}
           onViewExisting={handleOpenExistingArchive}
         />
       )}

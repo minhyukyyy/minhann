@@ -1,4 +1,4 @@
-import { Bookmark, BookmarkCheck, Play, Volume2 } from 'lucide-react';
+import { Bookmark, BookmarkCheck, Play, RefreshCw, Volume2 } from 'lucide-react';
 import { AnalysisResult, ArchiveItem, SaveModalDraft } from '../types/hangul';
 import { findArchiveDuplicate } from '../utils/archiveMatch';
 import { speakKorean } from '../utils/tts';
@@ -9,6 +9,7 @@ interface GrammarAnalyzerViewProps {
   onRequestSave: (draft: SaveModalDraft) => void;
   onOpenExistingArchive: (item: ArchiveItem) => void;
   onPracticeGrammar?: (item: ArchiveItem) => void;
+  onReanalyzeDeep?: (text: string) => void;
 }
 
 export function GrammarAnalyzerView({
@@ -17,6 +18,7 @@ export function GrammarAnalyzerView({
   onRequestSave,
   onOpenExistingArchive,
   onPracticeGrammar,
+  onReanalyzeDeep,
 }: GrammarAnalyzerViewProps) {
   const g = result.grammarDetail!;
   const dup = findArchiveDuplicate(archive, {
@@ -72,15 +74,26 @@ export function GrammarAnalyzerView({
           </div>
 
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">
+            {onReanalyzeDeep && (
+              <button
+                type="button"
+                onClick={() => onReanalyzeDeep(g.pattern)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#ADCCD1]/80 bg-[#C8E4E8]/40 px-3.5 py-2 text-xs font-bold text-[#2D4F5C] hover:bg-[#C8E4E8]/75 whitespace-nowrap dark:border-[#6C909E]/55 dark:bg-[#6C909E]/20 dark:text-[#C8E4E8]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Phân tích sâu lại
+              </button>
+            )}
             {dup.state === 'exact' ? (
               <>
                 <button
                   type="button"
-                  onClick={() => onOpenExistingArchive(dup.existing)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#9FAF64]/55 bg-[#B2D0B5]/45 px-4 py-2 text-xs font-extrabold text-[#315236] whitespace-nowrap dark:border-[#B2D0B5]/50 dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]"
+                  onClick={handleSave}
+                  title="Xem hoặc cập nhật bản phân tích chi tiết vào mục đã lưu"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#9FAF64]/55 bg-[#B2D0B5]/45 px-4 py-2 text-xs font-extrabold text-[#315236] hover:bg-[#B2D0B5]/70 whitespace-nowrap dark:border-[#B2D0B5]/50 dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]"
                 >
                   <BookmarkCheck className="h-3.5 w-3.5" />
-                  Đã lưu
+                  Đã lưu · Cập nhật
                 </button>
                 {onPracticeGrammar && (
                   <button

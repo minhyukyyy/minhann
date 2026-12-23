@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AlertCircle, BookmarkCheck, PlusCircle, X } from 'lucide-react';
+import { AlertCircle, BookmarkCheck, PlusCircle, RefreshCw, X } from 'lucide-react';
 import { ArchiveCategory, ArchiveItem, SaveModalDraft } from '../types/hangul';
 import { buildCanonicalKey, findArchiveDuplicate } from '../utils/archiveMatch';
 import { createInitialSRS } from '../utils/srs';
@@ -10,6 +10,7 @@ interface SaveKnowledgeModalProps {
   onClose: () => void;
   onSaveNew: (item: ArchiveItem) => Promise<void>;
   onAddExampleToExisting: (existingId: string, draft: SaveModalDraft, notes: string) => Promise<void>;
+  onUpdateExistingSnapshot?: (existingId: string, draft: SaveModalDraft, notes: string) => Promise<void>;
   onViewExisting: (item: ArchiveItem) => void;
 }
 
@@ -27,6 +28,7 @@ export function SaveKnowledgeModal({
   onClose,
   onSaveNew,
   onAddExampleToExisting,
+  onUpdateExistingSnapshot,
   onViewExisting,
 }: SaveKnowledgeModalProps) {
   const [title, setTitle] = useState(draft.title);
@@ -115,6 +117,17 @@ export function SaveKnowledgeModal({
     }
   };
 
+  const handleUpdateSnapshot = async () => {
+    if (dupStatus.state !== 'exact' || !onUpdateExistingSnapshot) return;
+    setSubmitting(true);
+    try {
+      await onUpdateExistingSnapshot(dupStatus.existing.id, draft, notes.trim());
+      onClose();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const inputCls =
     'w-full rounded-2xl border border-[#EBD8C3] bg-[#FFFBF5] px-3.5 py-2 text-sm font-medium text-[#4E3629] focus:border-[#F97940] focus:outline-none dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#FDF3E7]';
 
@@ -160,9 +173,29 @@ export function SaveKnowledgeModal({
               Đã có trong Lưu trữ: {dupStatus.existing.korean}
             </div>
             <p className="mt-1 text-[#4E3629] dark:text-[#E8D4C2]">
-              Nghĩa đã lưu: <strong>{dupStatus.existing.meaningVi}</strong>. Không tạo bản ghi trùng lặp để giữ kho lưu trữ sạch sẽ.
+              Nghĩa đã lưu: <strong>{dupStatus.existing.meaningVi.replace(/\.+$/, '')}</strong>. Bạn có thể cập nhật đè bản phân tích chi tiết mới vào mục này (vẫn giữ nguyên tiến độ ôn tập, thư mục và ghi chú cũ) hoặc chỉ thêm ví dụ mới.
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-2">
+              {onUpdateExistingSnapshot && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleUpdateSnapshot}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#DD5A28] px-3.5 py-1.5 font-extrabold text-white hover:bg-[#C74B1C] disabled:opacity-60 dark:bg-[#FFB76D] dark:text-[#2E1E14]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Cập nhật bản phân tích chi tiết
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleAddExample}
+                className="inline-flex items-center gap-1 rounded-full bg-[#5F7334] px-3.5 py-1.5 font-bold text-white hover:bg-[#4E5F2A] disabled:opacity-60"
+              >
+                <PlusCircle className="h-3.5 w-3.5" />
+                Chỉ thêm ví dụ mới
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -171,16 +204,7 @@ export function SaveKnowledgeModal({
                 }}
                 className="rounded-full border border-[#9FAF64]/60 bg-[#FFFFFF] px-3.5 py-1.5 font-bold text-[#315236] hover:bg-[#F4F8F2] dark:bg-[#2E231D] dark:text-[#D4E69E]"
               >
-                Xem nội dung đã lưu
-              </button>
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={handleAddExample}
-                className="inline-flex items-center gap-1 rounded-full bg-[#5F7334] px-3.5 py-1.5 font-bold text-white hover:bg-[#4E5F2A] disabled:opacity-60"
-              >
-                <PlusCircle className="h-3.5 w-3.5" />
-                Thêm ví dụ mới vào mục này
+                Xem mục đã lưu
               </button>
             </div>
           </div>

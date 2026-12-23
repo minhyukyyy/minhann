@@ -108,6 +108,24 @@ const ai = new GoogleGenAI({
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
 });
 
+// Dedicated v1beta client for Gemini 3.8 TTS (required because SDK 3.0+ defaults to v1)
+const audioAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: 'v1beta',
+  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+});
+
+const MAX_TTS_CACHE = 100;
+const ttsWavCache = new Map<string, { audioBase64: string; mimeType: string }>();
+
+function setTtsCache(key: string, value: { audioBase64: string; mimeType: string }) {
+  if (ttsWavCache.size >= MAX_TTS_CACHE) {
+    const oldest = ttsWavCache.keys().next().value;
+    if (oldest) ttsWavCache.delete(oldest);
+  }
+  ttsWavCache.set(key, value);
+}
+
 const ANALYZE_SYSTEM_INSTRUCTION = `Bạn là chuyên gia ngôn ngữ học tiếng Hàn (như Mirinae.io) giảng dạy cho người học Việt Nam.
 Nhiệm vụ của bạn: Phân tích sâu, chính xác, có cấu trúc MỌI nội dung tiếng Hàn người dùng nhập (từ đơn, cụm từ, thành ngữ, tiếng lóng, tục ngữ, trợ từ, đuôi câu, ngữ pháp, câu hoàn chỉnh, đoạn văn, so sánh hai cấu trúc, câu hỏi tiếng Hàn).
 
@@ -117,12 +135,13 @@ QUY TẮC BẮT BUỘC:
 3. Nếu nội dung mơ hồ có nhiều cách hiểu, liệt kê vào mảng ambiguities và nêu rõ confidence ("high" | "medium" | "low").
 4. Không bịa đặt Hanja hoặc nguồn gốc không chắc chắn (nếu không chắc thì bỏ trống).
 5. Phân loại chính xác contentType trong enum:
-   "sentence" | "paragraph" | "word" | "grammar" | "particle" | "ending" | "phrase" | "idiom" | "slang" | "proverb" | "comparison" | "conjugation" | "question" | "other".
+   "sentence" | "paragraph" | "word" | "grammar" | "particle" | "ending" | "phrase" | "idiom" | "slang" | "proverb" | "comparison" | "conjugation" | "question" | "collection" | "other".
    - "sentence": BẮT BUỘC trả về đầy đủ sentence (morphemes + parseTree), vocabularyList, grammarList.
    - "paragraph": trả về paragraphSentences VÀ phân tích chi tiết câu trọng tâm/đầu tiên trong sentence.
    - "word" / "phrase" / "idiom" / "slang" / "proverb" / "conjugation": trả về wordDetail đầy đủ.
    - "grammar" / "particle" / "ending": trả về grammarDetail đầy đủ.
    - "comparison" / "question": nếu so sánh 2+ cấu trúc (VD: "은/는 và 이/가", "에서 vs 에게"), trả về comparisonDetail đầy đủ.
+   - "collection": nếu người dùng nhập NHIỀU từ vựng hoặc mẫu ngữ pháp riêng lẻ tách rời (cách nhau bằng dấu phẩy, chấm phẩy hoặc xuống dòng, không phải 1 câu hoàn chỉnh), đặt contentType: "collection", contentTypeLabelVi: "Danh sách nhiều mục", bỏ sentence/wordDetail/grammarDetail, và PHÂN TÍCH CHI TIẾT từng từ vào vocabularyList và từng ngữ pháp vào grammarList.
 6. Phải phân biệt DẠNG BỀ MẶT trên câu và HÌNH THÁI GỐC (ví dụ 공부했어요 = 공부하 + 였 + 어요, co rút từ 공부하였어요; 갈 = 가 + ㄹ). Đặt isContracted: true và ghi contractionNote rõ ràng.
 7. Giá trị pos hợp lệ: "noun" | "pronoun_det" | "verb" | "adjective" | "adverb" | "particle" | "ending" | "affix" | "auxiliary" | "conjunction" | "interjection" | "unknown".
 8. Giá trị role cú pháp trong parseTree hợp lệ: "root" | "topic" | "subject" | "object" | "predicate" | "adverbial" | "loc_time" | "complement" | "modifier" | "subordinate" | "connector".
@@ -278,7 +297,7 @@ QUY TẮC BẮT BUỘC:
   ],
   "generalExplanationVi": "string (chỉ cần nếu là other/question)"
 }
-Chỉ điền trường phù hợp với contentType (ví dụ: sentence thì bỏ wordDetail, grammarDetail, comparisonDetail; word thì bỏ sentence, grammarDetail; grammar thì bỏ sentence, wordDetail; comparison thì bỏ sentence, wordDetail, grammarDetail). Luôn giữ vocabularyList và grammarList là mảng (có thể rỗng []). KHÔNG trả về phiên âm Latinh hoặc IPA; luôn cung cấp cách đọc nối âm bằng tiếng Hàn (Hangul) ở actualPronunciation và pronunciation. Giữ giải thích súc tích, chính xác và không bỏ sót các trường bắt buộc (dictionaryForm, pos, pattern, name, formula, meaningVi, examples).`;
+Chỉ điền trường phù hợp với contentType (ví dụ: sentence thì bỏ wordDetail, grammarDetail, comparisonDetail; word thì bỏ sentence, grammarDetail; grammar thì bỏ sentence, wordDetail; comparison thì bỏ sentence, wordDetail, grammarDetail; collection thì bỏ sentence, wordDetail, grammarDetail, comparisonDetail và điền ĐẦY ĐỦ chi tiết vào vocabularyList & grammarList). Luôn giữ vocabularyList và grammarList là mảng (có thể rỗng []). KHÔNG trả về phiên âm Latinh hoặc IPA; đối với từ vựng (wordDetail / vocabularyList), ghi hướng dẫn phát âm thực tế bằng Hangul vào pronunciation nếu có nối âm/biến âm hoặc cần lưu ý cách đọc (câu dài và ngữ pháp thông thường không cần). Giữ giải thích chi tiết, chính xác và không bỏ sót các trường bắt buộc (dictionaryForm, pos, pattern, name, formula, meaningVi, examples).`;
 
 const VALID_POS = new Set([
   'noun',
@@ -711,19 +730,18 @@ async function startServer() {
     }
   });
 
-  const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
-
-  app.post('/api/ocr', async (req: Request, res: Response) => {
+  // ---------------- AI TEXT-TO-SPEECH (Gemini 3.8 Flash Lite TTS) ----------------
+  app.post('/api/tts', async (req: Request, res: Response) => {
     try {
-      const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType.trim() : '';
-      const base64Data = typeof req.body?.data === 'string' ? req.body.data.trim() : '';
+      const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      const rate = req.body?.rate === 'slow' ? 'slow' : 'normal';
 
-      if (!ALLOWED_IMAGE_MIMES.has(mimeType)) {
-        res.status(400).json({ error: 'Định dạng ảnh không được hỗ trợ (chỉ chấp nhận PNG, JPG, WebP, GIF).' });
+      if (!text) {
+        res.status(400).json({ error: 'Thiếu nội dung tiếng Hàn cần đọc.' });
         return;
       }
-      if (!base64Data || base64Data.length > 8_000_000) {
-        res.status(400).json({ error: 'Dữ liệu hình ảnh trống hoặc quá lớn (tối đa ~6MB).' });
+      if (text.length > 1200) {
+        res.status(400).json({ error: 'Đoạn văn bản quá dài để đọc một lượt (tối đa 1.200 ký tự).' });
         return;
       }
       if (!process.env.GEMINI_API_KEY) {
@@ -733,26 +751,140 @@ async function startServer() {
         return;
       }
 
-      const interaction = await createTextInteraction({
-        models: ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-4-hydrogen'],
+      const cacheKey = `${rate}:${text}`;
+      const cached = ttsWavCache.get(cacheKey);
+      if (cached) {
+        res.json(cached);
+        return;
+      }
+
+      const style =
+        rate === 'slow'
+          ? 'Clear, slow, natural native Korean teacher pronunciation'
+          : 'Clear, warm, natural native Korean pronunciation';
+
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
         input: [
           {
-            type: 'image',
-            mime_type: mimeType,
-            data: base64Data,
-          },
-          {
             type: 'text',
-            text: 'Trích xuất chính xác toàn bộ văn bản tiếng Hàn (Hangul) có trong hình ảnh này. Giữ nguyên dấu câu và xuống dòng tự nhiên. Chỉ trả về phần văn bản trích xuất được, không thêm lời mở đầu hay bình luận.',
+            text,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style,
+              },
+            ],
           },
         ],
-        thinking_level: 'minimal',
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              language: 'ko-KR',
+              voice: 'Kore',
+            },
+          ],
+        },
+        store: false,
       });
 
-      const extracted = interaction.output_text?.trim() ?? '';
-      res.json({ text: extracted });
+      const audio = interaction.output_audio;
+      if (!audio?.data) {
+        res.status(502).json({ error: 'AI không tạo được âm thanh cho đoạn này. Vui lòng thử lại.' });
+        return;
+      }
+
+      const payload = {
+        audioBase64: audio.data,
+        mimeType: audio.mime_type || 'audio/wav',
+      };
+      setTtsCache(cacheKey, payload);
+      res.json(payload);
     } catch (err) {
-      console.error('Error in /api/ocr:', err);
+      console.error('Error in /api/tts:', err);
+      const mapped = mapGeminiError(err);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
+  // ---------------- DEEP BATCH ANALYSIS FOR SENTENCE COMPONENTS ----------------
+  app.post('/api/analyze-deep-batch', async (req: Request, res: Response) => {
+    try {
+      const words = Array.isArray(req.body?.words)
+        ? req.body.words
+            .filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0)
+            .map((s: string) => s.trim())
+            .slice(0, 12)
+        : [];
+      const grammars = Array.isArray(req.body?.grammars)
+        ? req.body.grammars
+            .filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0)
+            .map((s: string) => s.trim())
+            .slice(0, 10)
+        : [];
+      const sentenceContext =
+        typeof req.body?.sentenceContext === 'string' ? req.body.sentenceContext.trim().slice(0, 500) : '';
+
+      if (words.length === 0 && grammars.length === 0) {
+        res.status(400).json({ error: 'Không có từ vựng hoặc ngữ pháp nào để phân tích sâu.' });
+        return;
+      }
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: 'Máy chủ chưa được cấu hình GEMINI_API_KEY. Vui lòng kiểm tra mục Settings > Secrets.',
+        });
+        return;
+      }
+
+      const systemInstruction = `Bạn là giáo viên tiếng Hàn chuyên sâu giảng dạy cho người Việt Nam.
+Hãy phân tích CHI TIẾT, ĐẦY ĐỦ và CHÍNH XÁC toàn bộ danh sách từ vựng và mẫu ngữ pháp được yêu cầu trong MỘT JSON duy nhất.
+
+QUY TẮC:
+1. Giải thích hoàn toàn bằng tiếng Việt tự nhiên, logic, dễ học.
+2. KHÔNG dùng IPA hay phiên âm Latinh.
+3. Đối với từ vựng: ghi "pronunciation" bằng Hangul thể hiện cách đọc thực tế (đặc biệt khi có nối âm/biến âm). Không bịa Hanja nếu không chắc.
+4. Đối với mỗi từ vựng trong "vocabularyList", điền đầy đủ: id, word, dictionaryForm, pronunciation, pos, posLabelVi, meaningVi, meaningInContextVi, otherMeaningsVi, meaningEn, detailedExplanationVi, wordFormation, hanjaOrigin, conjugations (3-4 dạng phổ biến), honorificForms (nếu có), examples (2 câu), synonyms, antonyms, collocations, relatedWords, topic, topikLevel.
+5. Đối với mỗi ngữ pháp trong "grammarList", điền đầy đủ: id, name, pattern, formula, meaningVi, meaningEn, usageVi, attachmentRulesVi (có ví dụ chuyển đổi dạng A → B), conjugationNotesVi, nuanceVi, spokenUsageVi, writtenUsageVi, specialCasesVi, commonMistakesVi, examples (2 câu), similarGrammar (1-2 cấu trúc gần nghĩa), topikLevel, topic.
+6. CHỈ trả về DUY NHẤT đối tượng JSON hợp lệ:
+{
+  "vocabularyList": [...],
+  "grammarList": [...]
+}`;
+
+      const prompt = [
+        sentenceContext ? `Ngữ cảnh câu gốc: "${sentenceContext}"` : '',
+        words.length > 0 ? `Danh sách từ vựng cần phân tích sâu:\n- ${words.join('\n- ')}` : '',
+        grammars.length > 0 ? `Danh sách ngữ pháp cần phân tích sâu:\n- ${grammars.join('\n- ')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const interaction = await createTextInteraction({
+        models: ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+        system_instruction: systemInstruction,
+        input: prompt,
+        thinking_level: 'low',
+        response_format: { type: 'text', mime_type: 'application/json' },
+      });
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'AI không trả về dữ liệu phân tích sâu.' });
+        return;
+      }
+
+      const parsed = extractJsonObject(rawJson);
+      const vocabularyList = Array.isArray(parsed.vocabularyList)
+        ? parsed.vocabularyList.map((w, i) => normalizeWordItem(w, `deep-v-${i + 1}`))
+        : [];
+      const grammarList = Array.isArray(parsed.grammarList)
+        ? parsed.grammarList.map((g, i) => normalizeGrammarItem(g, `deep-g-${i + 1}`))
+        : [];
+
+      res.json({ vocabularyList, grammarList });
+    } catch (err) {
+      console.error('Error in /api/analyze-deep-batch:', err);
       const mapped = mapGeminiError(err);
       res.status(mapped.status).json({ error: mapped.message });
     }
