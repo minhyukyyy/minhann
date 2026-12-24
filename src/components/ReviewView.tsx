@@ -1,15 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpenText, CheckCircle2, Eye, Flame, Headphones, HelpCircle, Layers, Loader2, RotateCcw, Volume2, XCircle } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronUp, Eye, Flame, HelpCircle, History, Loader2, RotateCcw, Volume2, XCircle } from 'lucide-react';
 import { ArchiveItem, ReviewAttempt, ReviewRating } from '../types/hangul';
+import { getReviewHistory } from '../utils/archiveDb';
 import { buildReviewSession } from '../utils/exercises';
 import { calculateNextSRS, formatIntervalLabelVi, isDueForReview, previewNextIntervals } from '../utils/srs';
 import { DAILY_GOAL_OPTIONS, StreakState } from '../utils/streak';
 import { speakKorean } from '../utils/tts';
 import { DoodleBlobCluster, DoodleFlower, DoodleSageCloud, DoodleSparkle } from './DoodleIcons';
-import { ShadowingView } from './ShadowingView';
-import { ReadingView } from './ReadingView';
-
-type ReviewMode = 'flashcard' | 'shadowing' | 'reading';
 
 interface ReviewViewProps {
   archive: ArchiveItem[];
@@ -57,7 +54,18 @@ export function ReviewView({
   onClearCustomQueue,
   onGoToArchive,
 }: ReviewViewProps) {
-  const [reviewMode, setReviewMode] = useState<ReviewMode>('flashcard');
+  const [persistedHistory, setPersistedHistory] = useState<ReviewAttempt[]>([]);
+  const [showHistoryPanel, setShowHistoryPanel] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getReviewHistory(60).then((rows) => {
+      if (active) setPersistedHistory(rows);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const sessionItems = useMemo(() => {
     if (customQueue && customQueue.length > 0) return customQueue;
@@ -105,13 +113,6 @@ export function ReviewView({
     }
   }, [archive, exercises.length, sessionItems]);
 
-  // If a custom practice queue is launched from Archive or Grammar view, jump to Flashcard mode
-  useEffect(() => {
-    if (customQueue && customQueue.length > 0) {
-      setReviewMode('flashcard');
-    }
-  }, [customQueue]);
-
   // Ref-based bridge so the keyboard shortcut hook stays unconditionally above early returns
   const keyActionRef = useRef<{
     active: boolean;
@@ -157,76 +158,80 @@ export function ReviewView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const modeSwitcher = (
-    <div className="mb-5 flex justify-center">
-      <div
-        role="tablist"
-        aria-label="Chọn chế độ ôn tập"
-        className="inline-flex flex-nowrap justify-center gap-1 rounded-full border border-[#EBD8C3] bg-[#FFFDF9] p-1 shadow-[0_6px_20px_-10px_rgba(170,105,91,0.16)] sm:p-1.5 dark:border-[#523E33] dark:bg-[#2E231D]"
+  const formatAttemptTime = (ts: number) => {
+    try {
+      return new Date(ts).toLocaleString('vi-VN', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return '';
+    }
+  };
+
+  const persistedHistorySection = persistedHistory.length > 0 ? (
+    <div className="mx-auto mt-5 max-w-2xl rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] shadow-[0_6px_24px_-12px_rgba(170,105,91,0.14)] dark:border-[#523E33] dark:bg-[#2E231D]">
+      <button
+        type="button"
+        onClick={() => setShowHistoryPanel((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 px-5 py-3.5 text-left text-xs font-extrabold text-[#4E3629] dark:text-[#FDF3E7]"
       >
-        {(
-          [
-            { id: 'flashcard', label: 'Flashcard', icon: Layers },
-            { id: 'shadowing', label: 'Shadowing', icon: Headphones },
-            { id: 'reading', label: 'Reading', icon: BookOpenText },
-          ] as const
-        ).map((tab) => {
-          const Icon = tab.icon;
-          const active = reviewMode === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setReviewMode(tab.id)}
-              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-extrabold transition-all sm:px-5 sm:text-sm ${
-                active
-                  ? 'bg-[#DD5A28] text-white shadow-[0_4px_12px_-4px_rgba(221,90,40,0.45)] dark:bg-[#FFB76D] dark:text-[#2E1E14]'
-                  : 'text-[#735343] hover:bg-[#F9E5CC]/65 hover:text-[#4E3629] dark:text-[#D8BFA9] dark:hover:bg-[#3A2C24]'
-              }`}
+        <span className="inline-flex items-center gap-2">
+          <History className="h-4 w-4 text-[#AA695B] dark:text-[#FFB76D]" />
+          Lịch sử ôn tập gần đây ({persistedHistory.length} lượt)
+        </span>
+        {showHistoryPanel ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+      </button>
+      {showHistoryPanel && (
+        <div className="max-h-72 space-y-2 overflow-y-auto border-t border-dashed border-[#EBD8C3] px-5 py-3.5 dark:border-[#523E33]">
+          {persistedHistory.slice(0, 30).map((att, idx) => (
+            <div
+              key={`${att.itemId}-${att.timestamp}-${idx}`}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#FFFBF5] px-3.5 py-2 text-xs dark:bg-[#3A2C24]"
             >
-              <Icon className="h-4 w-4" />
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
+              <div className="min-w-0 flex-1">
+                <span className="font-korean font-bold text-[#4E3629] dark:text-[#FDF3E7]">
+                  {att.korean}
+                </span>
+                <span className="mx-1.5 text-[#D8B69B]">·</span>
+                <span
+                  className={`font-bold capitalize ${
+                    att.rating === 'again'
+                      ? 'text-[#A83B28] dark:text-[#FFD2CC]'
+                      : att.rating === 'hard'
+                        ? 'text-[#8C5B0A] dark:text-[#FFE099]'
+                        : 'text-[#315236] dark:text-[#D4E69E]'
+                  }`}
+                >
+                  {att.rating}
+                </span>
+              </div>
+              <div className="flex items-center gap-2.5 text-[11px] text-[#735343] dark:text-[#D8BFA9]">
+                <span className="font-mono font-bold tabular-nums">
+                  +{formatIntervalLabelVi(att.nextIntervalDays)}
+                </span>
+                <span className="font-mono opacity-80">{formatAttemptTime(att.timestamp)}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
-  );
-
-  if (reviewMode === 'shadowing') {
-    keyActionRef.current.active = false;
-    return (
-      <div>
-        {modeSwitcher}
-        <ShadowingView archive={archive} />
-      </div>
-    );
-  }
-
-  if (reviewMode === 'reading') {
-    keyActionRef.current.active = false;
-    return (
-      <div>
-        {modeSwitcher}
-        <ReadingView archive={archive} />
-      </div>
-    );
-  }
+  ) : null;
 
   if (archive.length === 0) {
     keyActionRef.current.active = false;
     return (
       <div>
-        {modeSwitcher}
         <div className="mx-auto max-w-lg rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-10 text-center shadow-[0_8px_28px_-12px_rgba(170,105,91,0.14)] dark:border-[#523E33] dark:bg-[#2E231D]">
           <DoodleBlobCluster className="mx-auto h-12 w-16" />
           <h2 className="mt-3 text-lg font-extrabold text-[#4E3629] dark:text-[#FDF3E7]">
             Chưa có kiến thức để ôn Flashcard
           </h2>
           <p className="mt-2 text-sm text-[#735343] dark:text-[#D8BFA9]">
-            Hãy phân tích và lưu một số từ vựng, ngữ pháp hoặc câu trước, hoặc thử ngay tab Shadowing và Reading ở trên nhé.
+            Hãy phân tích và lưu một số từ vựng, ngữ pháp hoặc câu trước để bắt đầu phiên ôn tập lặp lại ngắt quãng nhé.
           </p>
           <button
             type="button"
@@ -236,6 +241,7 @@ export function ReviewView({
             Về Kho lưu trữ
           </button>
         </div>
+        {persistedHistorySection}
       </div>
     );
   }
@@ -294,7 +300,6 @@ export function ReviewView({
 
     return (
       <div>
-        {modeSwitcher}
         <div className="mx-auto max-w-2xl space-y-5">
           <div className="rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-6 shadow-[0_8px_28px_-12px_rgba(170,105,91,0.16)] sm:p-8 dark:border-[#523E33] dark:bg-[#2E231D]">
           <div className="flex items-center justify-between gap-3">
@@ -408,6 +413,7 @@ export function ReviewView({
             </div>
           </div>
         </div>
+        {persistedHistorySection}
       </div>
     );
   }
@@ -467,6 +473,7 @@ export function ReviewView({
       timestamp: Date.now(),
     };
     setAttempts((prev) => [...prev, attempt]);
+    setPersistedHistory((prev) => [attempt, ...prev].slice(0, 60));
     await onCompleteAttempt(updatedItem, attempt);
 
     // Re-queue forgotten ("Again") cards once within the same session for active recall
@@ -497,7 +504,7 @@ export function ReviewView({
   };
 
   keyActionRef.current = {
-    active: reviewMode === 'flashcard' && !isFinished,
+    active: !isFinished,
     revealed,
     onReveal: () => setRevealed(true),
     onRate: (r) => void handleRate(r),
@@ -508,7 +515,6 @@ export function ReviewView({
 
   return (
     <div>
-      {modeSwitcher}
       <div className="mx-auto max-w-2xl space-y-4">
         {/* Cute Daily Goal & Streak Strip */}
       <div className="rounded-3xl border border-[#FBC9AE]/80 bg-gradient-to-r from-[#FEE8DD]/80 to-[#FFDB7B]/30 px-5 py-3.5 shadow-[0_4px_18px_-10px_rgba(249,121,64,0.18)] dark:border-[#6B5142] dark:from-[#3A2C24] dark:to-[#2E231D]">
@@ -850,6 +856,7 @@ export function ReviewView({
           </div>
         )}
       </div>
+      {persistedHistorySection}
     </div>
     </div>
   );

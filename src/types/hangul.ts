@@ -83,6 +83,13 @@ export interface Morpheme {
   contractionNote?: string;
   topikLevel?: number;
   conjugationNote?: string;
+  // Two-tier structural analysis fields
+  surfaceForm?: string;
+  lemma?: string;
+  particle?: string;
+  ending?: string;
+  canonicalKey?: string;
+  occurrenceId?: string;
 }
 
 export interface SyntaxNode {
@@ -159,6 +166,8 @@ export interface GrammarAnalysisItem {
   }[];
   topikLevel: number;
   topic?: string;
+  canonicalPattern?: string;
+  differenceSummaryVi?: string;
 }
 
 export interface ComparisonDimension {
@@ -228,6 +237,10 @@ export interface AnalysisResult {
   grammarList: GrammarAnalysisItem[];
   generalExplanationVi?: string;
   deepAnalyzed?: boolean;
+  tier?: 'structural' | 'deep';
+  promptVersion?: string;
+  schemaVersion?: string;
+  reusedFromArchive?: boolean;
   analyzedAt: number;
 }
 
@@ -272,9 +285,103 @@ export interface ArchiveItem {
   grammarSnapshot?: GrammarAnalysisItem;
   sentenceSnapshot?: AnalysisResult;
   comparisonSnapshot?: ComparisonAnalysis;
+  // Revision tracking & linked knowledge references
+  currentVersion?: number;
+  lastRevisionId?: string;
+  linkedKnowledgeRefs?: {
+    canonicalKey: string;
+    category: ArchiveCategory;
+    senseId?: string;
+    archiveItemId?: string;
+  }[];
   srs: SRSState;
   createdAt: number;
   updatedAt: number;
+}
+
+export type RevisionSource = 'ai_structural' | 'ai_deep' | 'manual_edit' | 'restore' | 'import';
+
+export interface ArchiveRevision {
+  revisionId: string;
+  itemId: string;
+  version: number;
+  category: ArchiveCategory;
+  title: string;
+  korean: string;
+  dictionaryForm: string;
+  canonicalKey: string;
+  meaningVi: string;
+  meaningEn?: string;
+  pronunciation?: string;
+  explanationVi: string;
+  examples: ExampleSentence[];
+  analyzedAt: number;
+  source: RevisionSource;
+  sourceHash: string;
+  reason: string;
+  changeNote?: string;
+  wordSnapshot?: WordAnalysisItem;
+  grammarSnapshot?: GrammarAnalysisItem;
+  sentenceSnapshot?: AnalysisResult;
+  comparisonSnapshot?: ComparisonAnalysis;
+}
+
+export interface AnalysisCacheEntry {
+  cacheKey: string;
+  canonicalKey: string;
+  category: ArchiveCategory | 'structural';
+  senseId: string;
+  promptVersion: string;
+  schemaVersion: string;
+  result: AnalysisResult;
+  createdAt: number;
+  expiresAt: number;
+  invalidated?: boolean;
+}
+
+export interface SyncOutboxItem {
+  id: string;
+  itemId: string;
+  operation: 'upsert' | 'delete';
+  timestamp: number;
+  retries: number;
+}
+
+export interface SyncTombstone {
+  id: string;
+  deletedAt: number;
+}
+
+export type KnowledgeStatus =
+  | 'saved_deep'
+  | 'saved_basic'
+  | 'new'
+  | 'analyzing'
+  | 'unsaved_new'
+  | 'pending_update';
+
+export interface ArchiveAuditAnomaly {
+  itemId: string;
+  korean: string;
+  category: ArchiveCategory;
+  issue: string;
+}
+
+export interface ArchiveAuditReport {
+  total: number;
+  withWordSnapshot: number;
+  withGrammarSnapshot: number;
+  withSentenceSnapshot: number;
+  withComparisonSnapshot: number;
+  incompatibleMultipleSnapshots: ArchiveAuditAnomaly[];
+  categoryMismatch: ArchiveAuditAnomaly[];
+  invalidCanonicalKey: ArchiveAuditAnomaly[];
+  duplicates: {
+    key: string;
+    itemIds: string[];
+    korean: string;
+  }[];
+  missingSnapshot: ArchiveAuditAnomaly[];
 }
 
 export type ExerciseKind =
@@ -324,9 +431,11 @@ export interface ReviewAttempt {
 export interface BackupPayload {
   app: 'HANGUL_AI_PRIVATE';
   version: number;
+  schemaVersion?: number;
   exportedAt: number;
   archive: ArchiveItem[];
   history: ReviewAttempt[];
+  revisions?: ArchiveRevision[];
 }
 
 export interface SaveModalDraft {
@@ -347,6 +456,10 @@ export interface SaveModalDraft {
   grammarSnapshot?: GrammarAnalysisItem;
   sentenceSnapshot?: AnalysisResult;
   comparisonSnapshot?: ComparisonAnalysis;
+  senseId?: string;
+  examplePolicy?: 'merge' | 'replace';
+  source?: RevisionSource;
+  changeNote?: string;
 }
 
 export type ActiveTab = 'analyzer' | 'archive' | 'review';

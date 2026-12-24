@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Plus, Trash2, X } from 'lucide-react';
 import { ArchiveCategory, ArchiveItem, ExampleSentence } from '../types/hangul';
+import {
+  buildCanonicalKey,
+  expectedSnapshotTypeForCategory,
+  getActiveSnapshotTypes,
+  sanitizeSnapshotsForCategory,
+} from '../utils/archiveMatch';
 
 interface EditArchiveModalProps {
   item: ArchiveItem;
@@ -27,7 +33,14 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
   const [importance, setImportance] = useState<1 | 2 | 3>(item.importance || 2);
   const [notes, setNotes] = useState(item.notes || '');
   const [examples, setExamples] = useState<ExampleSentence[]>(item.examples || []);
+  const [confirmClearSnapshot, setConfirmClearSnapshot] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  const activeSnapshots = getActiveSnapshotTypes(item);
+  const targetSnapshotType = expectedSnapshotTypeForCategory(category);
+  const categoryChanged = category !== item.category;
+  const hasIncompatibleOnTarget = activeSnapshots.some((t) => t !== targetSnapshotType);
+  const blockedByMismatch = categoryChanged && hasIncompatibleOnTarget && !confirmClearSnapshot;
 
   const handleUpdateExample = (idx: number, field: 'korean' | 'vietnamese', value: string) => {
     setExamples((prev) =>
@@ -46,7 +59,7 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !korean.trim() || !meaningVi.trim()) return;
+    if (!title.trim() || !korean.trim() || !meaningVi.trim() || blockedByMismatch) return;
     setSubmitting(true);
     try {
       const cleanedExamples = examples
@@ -57,10 +70,22 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
         }))
         .filter((ex) => ex.korean.length > 0 || ex.vietnamese.length > 0);
 
+      const cleanSnapshots = sanitizeSnapshotsForCategory(category, {
+        wordSnapshot: item.wordSnapshot,
+        grammarSnapshot: item.grammarSnapshot,
+        sentenceSnapshot: item.sentenceSnapshot,
+        comparisonSnapshot: item.comparisonSnapshot,
+      });
+
+      const nextKorean = korean.trim();
+      const nextDictForm = item.dictionaryForm === item.korean ? nextKorean : (item.dictionaryForm || nextKorean);
+
       const updated: ArchiveItem = {
         ...item,
         title: title.trim(),
-        korean: korean.trim(),
+        korean: nextKorean,
+        dictionaryForm: nextDictForm,
+        canonicalKey: buildCanonicalKey(category, nextDictForm),
         meaningVi: meaningVi.trim(),
         category,
         topikLevel: Math.min(6, Math.max(1, Number(topikLevel) || 1)),
@@ -73,6 +98,7 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
         importance,
         notes: notes.trim(),
         examples: cleanedExamples,
+        ...cleanSnapshots,
         updatedAt: Date.now(),
       };
       await onSaveEdit(updated);
@@ -198,6 +224,30 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
               </select>
             </div>
           </div>
+
+          {hasIncompatibleOnTarget && (
+            <div className="rounded-2xl border border-[#EAAF3E]/60 bg-[#FFDB7B]/30 p-3.5 text-xs dark:border-[#FFDB7B]/40 dark:bg-[#EAAF3E]/18">
+              <div className="flex items-center gap-1.5 font-extrabold text-[#734A08] dark:text-[#FFE099]">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                Cảnh báo: Bản phân tích chi tiết cũ không khớp với loại {CATEGORY_LABELS[category]}
+              </div>
+              <p className="mt-1 text-[#5C412E] dark:text-[#E8D4C2]">
+                Bản ghi đang có snapshot loại <strong>{activeSnapshots.join(', ')}</strong>. Khi đổi sang{' '}
+                <strong>{category}</strong>, snapshot không tương thích phải được gỡ bỏ (tiến độ ôn tập, thư mục và ghi chú vẫn được giữ nguyên).
+              </p>
+              {categoryChanged && (
+                <label className="mt-2 flex items-center gap-2 font-bold text-[#4E3629] dark:text-[#FDF3E7]">
+                  <input
+                    type="checkbox"
+                    checked={confirmClearSnapshot}
+                    onChange={(e) => setConfirmClearSnapshot(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded accent-[#DD5A28]"
+                  />
+                  Xác nhận gỡ bỏ snapshot cũ không tương thích để lưu
+                </label>
+              )}
+            </div>
+          )}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
@@ -330,7 +380,7 @@ export function EditArchiveModal({ item, onClose, onSaveEdit }: EditArchiveModal
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || blockedByMismatch}
               className="rounded-full bg-[#DD5A28] px-5 py-2 text-xs font-extrabold text-white hover:bg-[#C74B1C] disabled:cursor-not-allowed disabled:opacity-50 dark:bg-[#FFB76D] dark:text-[#2E1E14]"
             >
               {submitting ? 'Đang cập nhật...' : 'Lưu thay đổi'}

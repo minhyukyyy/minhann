@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Cloud, Download, LogIn, LogOut, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
-import { ArchiveItem } from '../types/hangul';
+import { Cloud, Download, LogIn, LogOut, ShieldAlert, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
+import { ArchiveAuditReport, ArchiveItem } from '../types/hangul';
+import { auditArchiveIntegrity } from '../utils/archiveMatch';
 import {
   clearAllPersonalData,
   exportBackupPayload,
@@ -9,6 +10,7 @@ import {
 } from '../utils/archiveDb';
 
 interface DataPrivacyModalProps {
+  archive: ArchiveItem[];
   archiveCount: number;
   user: User | null;
   localUnsyncedCount: number;
@@ -21,6 +23,7 @@ interface DataPrivacyModalProps {
 }
 
 export function DataPrivacyModal({
+  archive,
   archiveCount,
   user,
   localUnsyncedCount,
@@ -35,6 +38,12 @@ export function DataPrivacyModal({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [auditReport, setAuditReport] = useState<ArchiveAuditReport | null>(null);
+
+  const handleRunAudit = () => {
+    setAuditReport(auditArchiveIntegrity(archive));
+  };
 
   const handleExport = async () => {
     setErrorMsg(null);
@@ -44,12 +53,14 @@ export function DataPrivacyModal({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `minhann-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `minhann-backup-v2-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      setStatusMsg(`Đã xuất ${payload.archive.length} mục lưu trữ ra tệp JSON.`);
+      setStatusMsg(
+        `Đã xuất ${payload.archive.length} mục, ${payload.revisions?.length ?? 0} phiên bản và ${payload.history.length} lượt ôn ra tệp JSON.`
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể xuất dữ liệu.');
     }
@@ -63,9 +74,11 @@ export function DataPrivacyModal({
     try {
       const text = await file.text();
       const payload = JSON.parse(text);
-      const res = await importBackupPayload(payload, 'merge');
+      const res = await importBackupPayload(payload, importMode);
       onArchiveReplaced(res.archive);
-      setStatusMsg(`Đã nhập thành công ${res.importedCount} mục vào kho lưu trữ.`);
+      setStatusMsg(
+        `Đã nhập ${res.importedCount} mục, ${res.revisionCount} phiên bản và ${res.historyCount} lượt ôn (${importMode === 'merge' ? 'gộp an toàn' : 'thay thế'}).`
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Tệp sao lưu không hợp lệ.');
     }
@@ -212,6 +225,30 @@ export function DataPrivacyModal({
             <span className="text-xs font-semibold text-[#8C6B59] dark:text-[#C9B09A]">Sao lưu</span>
           </button>
 
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#EBD8C3] bg-[#FFFBF5] px-4 py-2.5 text-xs font-bold text-[#5C412E] dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2]">
+            <span>Chế độ khôi phục:</span>
+            <label className="inline-flex items-center gap-1">
+              <input
+                type="radio"
+                name="importMode"
+                checked={importMode === 'merge'}
+                onChange={() => setImportMode('merge')}
+                className="accent-[#DD5A28]"
+              />
+              Gộp an toàn
+            </label>
+            <label className="inline-flex items-center gap-1">
+              <input
+                type="radio"
+                name="importMode"
+                checked={importMode === 'replace'}
+                onChange={() => setImportMode('replace')}
+                className="accent-[#DD5A28]"
+              />
+              Thay thế toàn bộ
+            </label>
+          </div>
+
           <input
             ref={fileRef}
             type="file"
@@ -228,8 +265,50 @@ export function DataPrivacyModal({
               <Upload className="h-4 w-4 text-[#B84A24] dark:text-[#FFB76D]" />
               Nhập dữ liệu đã sao lưu (.json)
             </span>
-            <span className="text-xs font-semibold text-[#8C6B59] dark:text-[#C9B09A]">Khôi phục</span>
+            <span className="text-xs font-semibold text-[#8C6B59] dark:text-[#C9B09A]">
+              {importMode === 'merge' ? 'Gộp' : 'Thay thế'}
+            </span>
           </button>
+
+          <button
+            type="button"
+            onClick={handleRunAudit}
+            className="flex w-full items-center justify-between rounded-2xl border border-[#EBD8C3] bg-[#FFFBF5] px-4 py-3 text-left text-sm font-bold text-[#4E3629] transition-colors hover:bg-[#F9E5CC]/55 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#FDF3E7] dark:hover:bg-[#523E33]"
+          >
+            <span className="inline-flex items-center gap-2.5">
+              <ShieldAlert className="h-4 w-4 text-[#6C909E] dark:text-[#ADCCD1]" />
+              Kiểm tra toàn vẹn dữ liệu lưu trữ
+            </span>
+            <span className="text-xs font-semibold text-[#8C6B59] dark:text-[#C9B09A]">Audit</span>
+          </button>
+
+          {auditReport && (
+            <div className="rounded-2xl border border-[#EBD8C3] bg-[#FFFBF5] p-3.5 text-xs space-y-1.5 dark:border-[#523E33] dark:bg-[#3A2C24]">
+              <div className="font-extrabold text-[#4E3629] dark:text-[#FDF3E7]">
+                Báo cáo kiểm tra ({auditReport.total} bản ghi cục bộ)
+              </div>
+              <div className="grid grid-cols-2 gap-1 text-[#6B4F3E] dark:text-[#E8D4C2]">
+                <span>wordSnapshot: <strong>{auditReport.withWordSnapshot}</strong></span>
+                <span>grammarSnapshot: <strong>{auditReport.withGrammarSnapshot}</strong></span>
+                <span>Nhiều snapshot: <strong className={auditReport.incompatibleMultipleSnapshots.length > 0 ? 'text-[#A83B28]' : 'text-[#315236]'}>{auditReport.incompatibleMultipleSnapshots.length}</strong></span>
+                <span>Sai category: <strong className={auditReport.categoryMismatch.length > 0 ? 'text-[#A83B28]' : 'text-[#315236]'}>{auditReport.categoryMismatch.length}</strong></span>
+                <span>canonicalKey lỗi: <strong className={auditReport.invalidCanonicalKey.length > 0 ? 'text-[#A83B28]' : 'text-[#315236]'}>{auditReport.invalidCanonicalKey.length}</strong></span>
+                <span>Trùng lặp: <strong className={auditReport.duplicates.length > 0 ? 'text-[#A83B28]' : 'text-[#315236]'}>{auditReport.duplicates.length}</strong></span>
+                <span className="col-span-2">Thiếu snapshot chính: <strong>{auditReport.missingSnapshot.length}</strong></span>
+              </div>
+              {[
+                ...auditReport.incompatibleMultipleSnapshots,
+                ...auditReport.categoryMismatch,
+                ...auditReport.invalidCanonicalKey,
+              ]
+                .slice(0, 5)
+                .map((a, idx) => (
+                  <div key={`${a.itemId}-${idx}`} className="rounded-xl bg-[#FFCCCC]/45 px-2.5 py-1.5 text-[11px] text-[#832C22] dark:bg-[#E8755B]/20 dark:text-[#FFD2CC]">
+                    <span className="font-korean font-bold">{a.korean}</span>: {a.issue}
+                  </div>
+                ))}
+            </div>
+          )}
 
           {!confirmClear ? (
             <button

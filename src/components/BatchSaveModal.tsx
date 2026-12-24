@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Layers, X } from 'lucide-react';
 import { ArchiveItem, SaveModalDraft } from '../types/hangul';
-import { buildCanonicalKey } from '../utils/archiveMatch';
+import { buildCanonicalKey, sanitizeSnapshotsForCategory } from '../utils/archiveMatch';
 import { createInitialSRS } from '../utils/srs';
 
 interface BatchSaveModalProps {
@@ -54,9 +54,16 @@ export function BatchSaveModal({ drafts, onClose, onBatchSave }: BatchSaveModalP
       const targetFolder = folder.trim() || 'Chung';
       const items: ArchiveItem[] = chosen.map((d, idx) => {
         const canonical = buildCanonicalKey(d.category, d.dictionaryForm || d.korean);
+        const cleanSnapshots = sanitizeSnapshotsForCategory(d.category, {
+          wordSnapshot: d.wordSnapshot,
+          grammarSnapshot: d.grammarSnapshot,
+          sentenceSnapshot: d.sentenceSnapshot,
+          comparisonSnapshot: d.comparisonSnapshot,
+        });
         return {
           id: `arch-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
           canonicalKey: canonical,
+          senseId: d.senseId,
           category: d.category,
           title: d.title,
           korean: d.korean,
@@ -73,10 +80,8 @@ export function BatchSaveModal({ drafts, onClose, onBatchSave }: BatchSaveModalP
           importance: 2,
           notes: '',
           examples: d.examples,
-          wordSnapshot: d.wordSnapshot,
-          grammarSnapshot: d.grammarSnapshot,
-          sentenceSnapshot: d.sentenceSnapshot,
-          comparisonSnapshot: d.comparisonSnapshot,
+          ...cleanSnapshots,
+          currentVersion: 1,
           srs: createInitialSRS(now + idx, true),
           createdAt: now + idx,
           updatedAt: now + idx,

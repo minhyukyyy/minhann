@@ -1,7 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateNextSRS, computeArchiveMetrics, createInitialSRS, DAY_MS } from './srs';
-import { buildCanonicalKey, computePartialCoverage, findArchiveDuplicate } from './archiveMatch';
+import {
+  auditArchiveIntegrity,
+  buildAnalysisCacheKey,
+  buildCanonicalKey,
+  computePartialCoverage,
+  findArchiveDuplicate,
+  normalizeGrammarPattern,
+  sanitizeSnapshotsForCategory,
+} from './archiveMatch';
+import { computeContentHash, mergeLocalAndCloudArchive } from './syncMerge';
+import { ArchiveItem } from '../types/hangul';
 import { POS_COLOR_MAP, SYNTAX_COLOR_MAP, getPosSpec, getSyntaxSpec } from './colorSystem';
 import { buildExerciseForItem } from './exercises';
 import { buildSeedArchiveItems } from './seedData';
@@ -279,4 +289,246 @@ test('shadowing parser enforces YouTube URL allowlist and parses SRT/VTT/XML sub
   assert.equal(isClozeAnswerCorrect('갈 거예요.', '갈 거예요'), true);
   assert.equal(isClozeAnswerCorrect('갈거예요', '갈 거예요'), true);
   assert.equal(isClozeAnswerCorrect('먹어요', '갈 거예요'), false);
+});
+
+test('P0: grammar particle normalization unifies allomorph variants and keeps homonym senseId distinct', () => {
+  assert.equal(normalizeGrammarPattern('을'), '을/를');
+  assert.equal(normalizeGrammarPattern('를'), '을/를');
+  assert.equal(buildCanonicalKey('grammar', '을'), buildCanonicalKey('grammar', '를'));
+  assert.equal(buildCanonicalKey('grammar', '은'), buildCanonicalKey('grammar', '는'));
+  assert.equal(buildCanonicalKey('grammar', '이'), buildCanonicalKey('grammar', '가'));
+  assert.equal(buildCanonicalKey('grammar', '과'), buildCanonicalKey('grammar', '와'));
+
+  // Legacy #sense- suffix stripped from canonicalKey
+  assert.equal(buildCanonicalKey('vocabulary', '배#sense-ship'), 'vocabulary:배');
+
+  const now = 1_700_000_000_000;
+  const archiveWithSense: ArchiveItem[] = [
+    {
+      id: 'sense-pear',
+      canonicalKey: 'vocabulary:배',
+      senseId: 'sense-fruit',
+      category: 'vocabulary',
+      title: '배',
+      korean: '배',
+      dictionaryForm: '배',
+      meaningVi: 'Quả lê',
+      explanationVi: 'Trái cây ngọt',
+      topikLevel: 1,
+      topic: 'Ăn uống',
+      folder: 'Chung',
+      tags: [],
+      importance: 2,
+      notes: '',
+      examples: [],
+      srs: createInitialSRS(now, true),
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+
+  // Different senseId must NOT match existing record
+  const diffSense = findArchiveDuplicate(archiveWithSense, {
+    category: 'vocabulary',
+    dictionaryForm: '배',
+    korean: '배',
+    meaningVi: 'Con tàu',
+    senseId: 'sense-ship',
+  });
+  assert.equal(diffSense.state, 'none');
+
+  // Same senseId matches strictly
+  const sameSense = findArchiveDuplicate(archiveWithSense, {
+    category: 'vocabulary',
+    dictionaryForm: '배',
+    korean: '배',
+    meaningVi: 'Quả lê giòn',
+    senseId: 'sense-fruit',
+  });
+  assert.equal(sameSense.state, 'exact');
+});
+
+test('P0: sanitizeSnapshotsForCategory strips incompatible snapshots and auditArchiveIntegrity flags all anomalies', () => {
+  const now = 1_700_000_000_000;
+  const fakeWord = {
+    id: 'w1',
+    word: '은',
+    dictionaryForm: '은',
+    romanization: '',
+    pos: 'particle' as const,
+    posLabelVi: 'Trợ từ',
+    meaningVi: 'Trợ từ chủ đề',
+    meaningEn: '',
+    detailedExplanationVi: 'Dùng gắn sau danh từ.',
+    examples: [],
+    topikLevel: 1,
+  };
+  const fakeGrammar = {
+    id: 'g1',
+    name: 'Trợ từ chủ đề',
+    pattern: '은/는',
+    formula: 'N + 은/는',
+    meaningVi: 'Thì, là',
+    meaningEn: '',
+    usageVi: 'Đánh dấu chủ đề',
+    attachmentRulesVi: 'Có patchim + 은',
+    examples: [],
+    topikLevel: 1,
+  };
+
+  const cleanedGrammar = sanitizeSnapshotsForCategory('grammar', {
+    wordSnapshot: fakeWord,
+    grammarSnapshot: fakeGrammar,
+  });
+  assert.equal(cleanedGrammar.wordSnapshot, undefined);
+  assert.ok(cleanedGrammar.grammarSnapshot);
+
+  const corrupted: ArchiveItem[] = [
+    {
+      id: 'bad-multi',
+      canonicalKey: 'grammar:은#sense-123',
+      category: 'grammar',
+      title: '은',
+      korean: '은',
+      dictionaryForm: '은',
+      meaningVi: 'Trợ từ',
+      explanationVi: '',
+      topikLevel: 1,
+      topic: 'Chung',
+      folder: 'Chung',
+      tags: [],
+      importance: 2,
+      notes: '',
+      examples: [],
+      wordSnapshot: fakeWord,
+      grammarSnapshot: fakeGrammar,
+      srs: createInitialSRS(now, true),
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'dup-1',
+      canonicalKey: 'grammar:을/를',
+      category: 'grammar',
+      title: '를',
+      korean: '를',
+      dictionaryForm: '를',
+      meaningVi: 'Tân ngữ',
+      explanationVi: '',
+      topikLevel: 1,
+      topic: 'Chung',
+      folder: 'Chung',
+      tags: [],
+      importance: 2,
+      notes: '',
+      examples: [],
+      srs: createInitialSRS(now, true),
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: 'dup-2',
+      canonicalKey: 'grammar:을를',
+      category: 'grammar',
+      title: '을',
+      korean: '을',
+      dictionaryForm: '을',
+      meaningVi: 'Tân ngữ',
+      explanationVi: '',
+      topikLevel: 1,
+      topic: 'Chung',
+      folder: 'Chung',
+      tags: [],
+      importance: 2,
+      notes: '',
+      examples: [],
+      srs: createInitialSRS(now, true),
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+
+  const report = auditArchiveIntegrity(corrupted);
+  assert.equal(report.total, 3);
+  assert.equal(report.withWordSnapshot, 1);
+  assert.equal(report.withGrammarSnapshot, 1);
+  assert.equal(report.incompatibleMultipleSnapshots.length, 1);
+  assert.equal(report.categoryMismatch.length, 1);
+  assert.equal(report.invalidCanonicalKey.length, 2);
+  assert.equal(report.duplicates.length, 1);
+  assert.equal(report.missingSnapshot.length, 2);
+});
+
+test('P2: mergeLocalAndCloudArchive preserves local-only items, respects tombstones, and prefers higher version', () => {
+  const base = createInitialSRS(1000, true);
+  const makeItem = (id: string, korean: string, updatedAt: number, currentVersion = 1): ArchiveItem => ({
+    id,
+    canonicalKey: `vocabulary:${korean}`,
+    category: 'vocabulary',
+    title: korean,
+    korean,
+    dictionaryForm: korean,
+    meaningVi: korean,
+    explanationVi: '',
+    topikLevel: 1,
+    topic: 'Chung',
+    folder: 'Chung',
+    tags: [],
+    importance: 2,
+    notes: '',
+    examples: [],
+    currentVersion,
+    srs: base,
+    createdAt: 1000,
+    updatedAt,
+  });
+
+  const local = [
+    makeItem('local-only', '사과', 5000, 1),
+    makeItem('shared', '학교', 4000, 3), // higher version wins over newer timestamp? yes, v3 > v2
+    makeItem('deleted-offline', '우유', 2000, 1),
+  ];
+  const cloud = [
+    makeItem('cloud-only', '바다', 6000, 1),
+    makeItem('shared', '학교(old)', 9000, 2),
+    makeItem('deleted-offline', '우유', 2500, 1),
+  ];
+  const tombstones = [{ id: 'deleted-offline', deletedAt: 3000 }];
+
+  const res = mergeLocalAndCloudArchive(local, cloud, tombstones, new Set());
+  const ids = res.merged.map((x) => x.id).sort();
+  assert.deepEqual(ids, ['cloud-only', 'local-only', 'shared']);
+  assert.equal(res.merged.find((x) => x.id === 'shared')?.korean, '학교');
+  assert.deepEqual(res.toDeleteFromCloud, ['deleted-offline']);
+  assert.deepEqual(
+    res.toPushToCloud.map((x) => x.id).sort(),
+    ['local-only', 'shared']
+  );
+});
+
+test('P3: buildAnalysisCacheKey versions cache by promptVersion, schemaVersion, category, and senseId', () => {
+  const k1 = buildAnalysisCacheKey({
+    canonicalKey: 'vocabulary:공부하다',
+    category: 'vocabulary',
+    senseId: 'default',
+    promptVersion: 'v2',
+    schemaVersion: '2',
+  });
+  const k2 = buildAnalysisCacheKey({
+    canonicalKey: 'vocabulary:공부하다',
+    category: 'vocabulary',
+    senseId: 'default',
+    promptVersion: 'v3',
+    schemaVersion: '2',
+  });
+  const k3 = buildAnalysisCacheKey({
+    canonicalKey: 'vocabulary:공부하다',
+    category: 'vocabulary',
+    senseId: 'sense-2',
+    promptVersion: 'v2',
+    schemaVersion: '2',
+  });
+  assert.notEqual(k1, k2);
+  assert.notEqual(k1, k3);
+  assert.notEqual(computeContentHash('a'), computeContentHash('b'));
 });

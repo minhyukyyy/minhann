@@ -126,6 +126,27 @@ function setTtsCache(key: string, value: { audioBase64: string; mimeType: string
   ttsWavCache.set(key, value);
 }
 
+const ANALYSIS_PROMPT_VERSION = 'v2';
+const ANALYSIS_SCHEMA_VERSION = '2';
+
+const ANALYZE_STRUCTURE_SYSTEM_INSTRUCTION = `Bạn là chuyên gia phân tích cấu trúc câu tiếng Hàn (Tier 1 - Structural).
+Nhiệm vụ: Phân tích NHANH và NHẸ cấu trúc câu/đoạn/từ/ngữ pháp tiếng Hàn cho người học Việt Nam.
+
+QUY TẮC BẮT BUỘC:
+1. Giải thích hoàn toàn bằng tiếng Việt ngắn gọn, rõ ràng. Giữ nguyên Hangul. KHÔNG dùng IPA hay phiên âm Latinh.
+2. KHÔNG tạo ví dụ dài, KHÔNG tạo từ đồng nghĩa/trái nghĩa/bài giải thích dài (để dành cho Tầng 2 phân tích sâu).
+3. Phân loại contentType trong enum: "sentence" | "paragraph" | "word" | "grammar" | "particle" | "ending" | "phrase" | "idiom" | "slang" | "proverb" | "comparison" | "conjugation" | "question" | "collection" | "other".
+4. Với "sentence" / "paragraph":
+   - Tách từng hình vị trong sentence.morphemes với: id ("m1"...), occurrenceId ("occ-1"...), text, surfaceWord, surfaceForm, surfaceIndex, baseForm, lemma, pos, posLabelVi, posLabelEn, meaningVi, functionVi, particle (nếu là trợ từ), ending (nếu là đuôi câu/vĩ tố), canonicalKey (dạng chuẩn hóa: với động/tính từ dùng nguyên thể -다, với trợ từ/ngữ pháp hợp nhất biến thể như 을/를, 은/는, 이/가, 과/와), isContracted, contractionNote, topikLevel.
+   - Tạo đầy đủ parseTree khớp morphemeIds với morphemes.
+   - Trả về danh sách stub nhẹ vocabularyList (mỗi mục chỉ cần id, word, dictionaryForm, pos, posLabelVi, meaningVi, topikLevel, examples: []) và grammarList (mỗi mục chỉ cần id, name, pattern, canonicalPattern, formula, meaningVi, usageVi, attachmentRulesVi, topikLevel, examples: []).
+   - Nếu có nhiều câu (paragraph), tách đầy đủ các câu vào paragraphSentences (không tự ý cắt bỏ câu).
+5. Với "word"/"phrase"/"idiom"/"slang"/"proverb"/"conjugation": trả về wordDetail đầy đủ cơ bản (kèm pronunciation Hangul nếu có nối/biến âm).
+6. Với "grammar"/"particle"/"ending": trả về grammarDetail đầy đủ cơ bản (kèm canonicalPattern).
+7. Với "comparison"/"question": trả về comparisonDetail cơ bản.
+8. Với "collection": trả về danh sách vocabularyList và grammarList cơ bản.
+9. CHỈ trả về DUY NHẤT JSON hợp lệ theo schema (không kèm markdown fence).`;
+
 const ANALYZE_SYSTEM_INSTRUCTION = `Bạn là chuyên gia ngôn ngữ học tiếng Hàn (như Mirinae.io) giảng dạy cho người học Việt Nam.
 Nhiệm vụ của bạn: Phân tích sâu, chính xác, có cấu trúc MỌI nội dung tiếng Hàn người dùng nhập (từ đơn, cụm từ, thành ngữ, tiếng lóng, tục ngữ, trợ từ, đuôi câu, ngữ pháp, câu hoàn chỉnh, đoạn văn, so sánh hai cấu trúc, câu hỏi tiếng Hàn).
 
@@ -460,12 +481,26 @@ function normalizeAnalysisPayload(parsed: Record<string, unknown>, rawInput: str
           const rawPos = typeof obj.pos === 'string' && VALID_POS.has(obj.pos) ? obj.pos : '';
           const pos = rawPos && rawPos !== 'unknown' ? rawPos : inferPosFromLabel(posLabelVi);
           const text = typeof obj.text === 'string' ? obj.text : '';
+          const surfaceWord =
+            typeof obj.surfaceWord === 'string' && obj.surfaceWord ? obj.surfaceWord : text;
+          const baseForm =
+            typeof obj.baseForm === 'string' && obj.baseForm ? obj.baseForm : text;
           return {
             ...obj,
             id: typeof obj.id === 'string' && obj.id ? obj.id : `m${idx + 1}`,
+            occurrenceId:
+              typeof obj.occurrenceId === 'string' && obj.occurrenceId
+                ? obj.occurrenceId
+                : `occ-${idx + 1}`,
             text,
-            surfaceWord: typeof obj.surfaceWord === 'string' && obj.surfaceWord ? obj.surfaceWord : text,
-            baseForm: typeof obj.baseForm === 'string' && obj.baseForm ? obj.baseForm : text,
+            surfaceWord,
+            surfaceForm:
+              typeof obj.surfaceForm === 'string' && obj.surfaceForm
+                ? obj.surfaceForm
+                : surfaceWord,
+            baseForm,
+            lemma:
+              typeof obj.lemma === 'string' && obj.lemma ? obj.lemma : baseForm,
             pos,
             posLabelVi,
             posLabelEn: typeof obj.posLabelEn === 'string' ? obj.posLabelEn : pos,
@@ -558,6 +593,9 @@ function normalizeAnalysisPayload(parsed: Record<string, unknown>, rawInput: str
     comparisonDetail: comparisonDetail ?? undefined,
     vocabularyList,
     grammarList,
+    tier: parsed.tier === 'structural' ? 'structural' : 'deep',
+    promptVersion: ANALYSIS_PROMPT_VERSION,
+    schemaVersion: ANALYSIS_SCHEMA_VERSION,
     analyzedAt: Date.now(),
   };
 }
@@ -721,10 +759,67 @@ async function startServer() {
       }
 
       const parsed = extractJsonObject(rawJson);
-      const normalized = normalizeAnalysisPayload(parsed, text);
+      const normalized = {
+        ...normalizeAnalysisPayload(parsed, text),
+        tier: 'deep',
+        deepAnalyzed: true,
+      };
       res.json(normalized);
     } catch (err) {
       console.error('Error in /api/analyze:', err);
+      const mapped = mapGeminiError(err);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
+  // ---------------- TIER 1: LIGHTWEIGHT STRUCTURAL ANALYSIS ----------------
+  app.post('/api/analyze-structure', async (req: Request, res: Response) => {
+    try {
+      const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      if (!text) {
+        res.status(400).json({ error: 'Vui lòng nhập nội dung tiếng Hàn cần phân tích.' });
+        return;
+      }
+      if (text.length > 3500) {
+        res.status(400).json({
+          error:
+            'Nội dung vượt quá giới hạn 3.500 ký tự mỗi lượt phân tích cấu trúc. Vui lòng tách nhỏ đoạn văn để hệ thống không bỏ sót câu nào.',
+        });
+        return;
+      }
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: 'Máy chủ chưa được cấu hình GEMINI_API_KEY. Vui lòng kiểm tra mục Settings > Secrets.',
+        });
+        return;
+      }
+
+      const interaction = await createTextInteraction({
+        models: ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-4-hydrogen'],
+        input: `Phân tích cấu trúc Tầng 1 (nhanh, gọn, không tạo ví dụ dài) cho nội dung tiếng Hàn sau và CHỈ trả về JSON hợp lệ:\n\n${text}`,
+        system_instruction: ANALYZE_STRUCTURE_SYSTEM_INSTRUCTION,
+        thinking_level: 'low',
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+        },
+      });
+
+      const rawJson = interaction.output_text?.trim();
+      if (!rawJson) {
+        res.status(502).json({ error: 'AI không trả về cấu trúc phân tích. Vui lòng thử lại.' });
+        return;
+      }
+
+      const parsed = extractJsonObject(rawJson);
+      const normalized = {
+        ...normalizeAnalysisPayload(parsed, text),
+        tier: 'structural',
+        deepAnalyzed: false,
+      };
+      res.json(normalized);
+    } catch (err) {
+      console.error('Error in /api/analyze-structure:', err);
       const mapped = mapGeminiError(err);
       res.status(mapped.status).json({ error: mapped.message });
     }

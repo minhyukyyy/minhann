@@ -5,6 +5,7 @@ import {
   AnalysisResult,
   AnalyzerSubTab,
   ArchiveItem,
+  ArchiveRevision,
   Morpheme,
   ReviewAttempt,
   SaveModalDraft,
@@ -15,10 +16,29 @@ import {
   appendReviewHistory,
   batchSaveArchiveItems,
   deleteArchiveItem,
+  enqueueSyncOutbox,
+  getCachedAnalysis,
+  getSyncOutbox,
+  getTombstones,
+  invalidateCachedAnalysis,
   loadInitialArchive,
+  recordTombstone,
+  removeSyncOutboxEntry,
   replaceAllLocalArchive,
   saveArchiveItem,
+  saveArchiveRevision,
+  saveCachedAnalysis,
 } from './utils/archiveDb';
+import {
+  ANALYSIS_PROMPT_VERSION,
+  ANALYSIS_SCHEMA_VERSION,
+  buildAnalysisCacheKey,
+  buildCanonicalKey,
+  lookupArchiveKnowledge,
+  normalizeArchiveItem,
+  sanitizeSnapshotsForCategory,
+} from './utils/archiveMatch';
+import { computeContentHash, mergeLocalAndCloudArchive } from './utils/syncMerge';
 import { isDueForReview } from './utils/srs';
 import {
   loadLocalStreakState,
@@ -42,6 +62,7 @@ import {
   subscribeCloudArchive,
   subscribeCloudProfile,
   upsertCloudArchiveItem,
+  upsertCloudRevision,
   upsertCloudUserProfile,
 } from './services/cloudSync';
 import { Header } from './components/Header';
@@ -55,6 +76,7 @@ import { InspectorDrawer } from './components/InspectorDrawer';
 import { SaveKnowledgeModal } from './components/SaveKnowledgeModal';
 import { BatchSaveModal } from './components/BatchSaveModal';
 import { EditArchiveModal } from './components/EditArchiveModal';
+import { RevisionHistoryModal } from './components/RevisionHistoryModal';
 import { ArchiveView } from './components/ArchiveView';
 import { ReviewView } from './components/ReviewView';
 import { DataPrivacyModal } from './components/DataPrivacyModal';
@@ -90,6 +112,11 @@ export default function App() {
   const [saveDraft, setSaveDraft] = useState<SaveModalDraft | null>(null);
   const [batchDrafts, setBatchDrafts] = useState<SaveModalDraft[] | null>(null);
   const [editingItem, setEditingItem] = useState<ArchiveItem | null>(null);
+  const [historyItem, setHistoryItem] = useState<ArchiveItem | null>(null);
+  const [pendingReanalysis, setPendingReanalysis] = useState<{
+    existingItem: ArchiveItem;
+    newResult: AnalysisResult;
+  } | null>(null);
   const [showDataModal, setShowDataModal] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -204,13 +231,46 @@ export default function App() {
       uid,
       (cloudItems) => {
         if (cancelled) return;
-        const nextIds = new Set(cloudItems.map((it) => it.id));
-        setCloudIds(nextIds);
-        if (cloudItems.length > 0) {
-          localSnapshotRef.current = cloudItems;
-          setArchive(cloudItems);
-          void replaceAllLocalArchive(cloudItems);
-        }
+        void (async () => {
+          const [tombstones, outbox] = await Promise.all([getTombstones(), getSyncOutbox()]);
+          if (cancelled) return;
+
+          const pendingUpsertIds = new Set(
+            outbox.filter((o) => o.operation === 'upsert').map((o) => o.itemId)
+          );
+          const mergeRes = mergeLocalAndCloudArchive(
+            localSnapshotRef.current,
+            cloudItems,
+            tombstones,
+            pendingUpsertIds
+          );
+
+          localSnapshotRef.current = mergeRes.merged;
+          setArchive(mergeRes.merged);
+          await replaceAllLocalArchive(mergeRes.merged);
+
+          const nextCloudIds = new Set(cloudItems.map((it) => it.id));
+          setCloudIds(nextCloudIds);
+
+          // Push local-only or newer local records without overwriting newer cloud records
+          if (mergeRes.toPushToCloud.length > 0) {
+            void batchUpsertCloudArchiveItems(uid, mergeRes.toPushToCloud)
+              .then(async () => {
+                for (const pushed of mergeRes.toPushToCloud) {
+                  await removeSyncOutboxEntry(`upsert:${pushed.id}`);
+                }
+                setCloudIds((prev) => new Set([...prev, ...mergeRes.toPushToCloud.map((x) => x.id)]));
+              })
+              .catch(() => undefined);
+          }
+
+          // Propagate offline deletions recorded via tombstones
+          for (const delId of mergeRes.toDeleteFromCloud) {
+            void deleteCloudArchiveItem(uid, delId)
+              .then(() => removeSyncOutboxEntry(`delete:${delId}`))
+              .catch(() => undefined);
+          }
+        })();
       },
       () => {
         // Graceful fallback if offline
@@ -227,15 +287,16 @@ export default function App() {
   // Local items that haven't been pushed to cloud yet
   const localUnsyncedItems = useMemo(() => {
     if (!user) return [];
-    const base = cloudIds.size === 0 ? archive : [];
-    return base.filter((item) => !cloudIds.has(item.id));
+    return archive.filter((item) => !cloudIds.has(item.id));
   }, [user, archive, cloudIds]);
 
   // Global Escape key closes modals/drawer in priority order
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (editingItem) {
+      if (historyItem) {
+        setHistoryItem(null);
+      } else if (editingItem) {
         setEditingItem(null);
       } else if (batchDrafts) {
         setBatchDrafts(null);
@@ -252,7 +313,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editingItem, batchDrafts, saveDraft, showDataModal, showHelp, selectedMorpheme, selectedNode]);
+  }, [historyItem, editingItem, batchDrafts, saveDraft, showDataModal, showHelp, selectedMorpheme, selectedNode]);
 
   const dueCount = useMemo(
     () => archive.filter((item) => isDueForReview(item)).length,
@@ -294,15 +355,123 @@ export default function App() {
     }
   };
 
-  const handleAnalyze = async (overrideText?: string) => {
+  const buildRevisionFromItem = (
+    item: ArchiveItem,
+    version: number,
+    source: ArchiveRevision['source'],
+    reason: string,
+    changeNote?: string
+  ): ArchiveRevision => {
+    const hashPayload = JSON.stringify({
+      category: item.category,
+      korean: item.korean,
+      meaningVi: item.meaningVi,
+      explanationVi: item.explanationVi,
+      examples: item.examples,
+    });
+    return {
+      revisionId: `rev-${item.id}-v${version}-${Date.now()}`,
+      itemId: item.id,
+      version,
+      category: item.category,
+      title: item.title,
+      korean: item.korean,
+      dictionaryForm: item.dictionaryForm,
+      canonicalKey: item.canonicalKey,
+      meaningVi: item.meaningVi,
+      meaningEn: item.meaningEn,
+      pronunciation: item.pronunciation,
+      explanationVi: item.explanationVi,
+      examples: item.examples,
+      analyzedAt: Date.now(),
+      source,
+      sourceHash: computeContentHash(hashPayload),
+      reason,
+      changeNote,
+      wordSnapshot: item.wordSnapshot,
+      grammarSnapshot: item.grammarSnapshot,
+      sentenceSnapshot: item.sentenceSnapshot,
+      comparisonSnapshot: item.comparisonSnapshot,
+    };
+  };
+
+  const applyArchiveReuse = (raw: AnalysisResult): AnalysisResult => {
+    let reusedAny = false;
+    const nextVocab = raw.vocabularyList.map((w) => {
+      const lookup = lookupArchiveKnowledge(archive, {
+        category: 'vocabulary',
+        form: w.dictionaryForm || w.word,
+        meaningVi: w.meaningInContextVi || w.meaningVi,
+      });
+      if (lookup.status === 'saved_deep' && lookup.item?.wordSnapshot) {
+        reusedAny = true;
+        return lookup.item.wordSnapshot;
+      }
+      return w;
+    });
+    const nextGrammar = raw.grammarList.map((g) => {
+      const lookup = lookupArchiveKnowledge(archive, {
+        category: 'grammar',
+        form: g.canonicalPattern || g.pattern,
+        meaningVi: g.meaningVi,
+      });
+      if (lookup.status === 'saved_deep' && lookup.item?.grammarSnapshot) {
+        reusedAny = true;
+        return lookup.item.grammarSnapshot;
+      }
+      return g;
+    });
+    return {
+      ...raw,
+      vocabularyList: nextVocab,
+      grammarList: nextGrammar,
+      reusedFromArchive: reusedAny,
+    };
+  };
+
+  const handleAnalyze = async (
+    overrideText?: string,
+    options?: { bypassCache?: boolean; tier?: 'structural' | 'deep' }
+  ) => {
     const target = (overrideText ?? inputText).trim();
     if (!target) return;
+
+    const looksLikeSentence = target.includes(' ') || target.includes('\n') || target.length > 14;
+    const useTier1 = options?.tier === 'structural' || (options?.tier !== 'deep' && looksLikeSentence);
+    const cacheCategory: 'structural' | 'sentence' | 'vocabulary' = useTier1
+      ? 'structural'
+      : looksLikeSentence
+        ? 'sentence'
+        : 'vocabulary';
+    const cacheKey = buildAnalysisCacheKey({
+      canonicalKey: buildCanonicalKey(useTier1 ? 'sentence' : looksLikeSentence ? 'sentence' : 'vocabulary', target),
+      category: cacheCategory,
+      promptVersion: ANALYSIS_PROMPT_VERSION,
+      schemaVersion: ANALYSIS_SCHEMA_VERSION,
+    });
+
     setAnalyzeError(null);
-    setIsAnalyzing(true);
     setSelectedMorpheme(null);
     setSelectedNode(null);
+
+    if (options?.bypassCache) {
+      await invalidateCachedAnalysis(cacheKey);
+    } else {
+      const cached = await getCachedAnalysis(cacheKey);
+      if (cached?.result) {
+        const reused = applyArchiveReuse(cached.result);
+        setAnalysisResult(reused);
+        setInputText(target);
+        setActiveTab('analyzer');
+        showToast('Đã tải từ bộ nhớ đệm (không tốn lượt AI).');
+        return;
+      }
+    }
+
+    setIsAnalyzing(true);
     try {
-      const resp = await fetch('/api/analyze', {
+      const endpoint = useTier1 ? '/api/analyze-structure' : '/api/analyze';
+      const resp = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: target }),
@@ -311,7 +480,46 @@ export default function App() {
       if (!resp.ok) {
         throw new Error(data.error || 'Không thể phân tích nội dung.');
       }
-      setAnalysisResult(data as AnalysisResult);
+
+      const freshResult = applyArchiveReuse(data as AnalysisResult);
+      void saveCachedAnalysis({
+        cacheKey,
+        canonicalKey: buildCanonicalKey(useTier1 ? 'sentence' : 'vocabulary', target),
+        category: cacheCategory,
+        senseId: 'default',
+        promptVersion: ANALYSIS_PROMPT_VERSION,
+        schemaVersion: ANALYSIS_SCHEMA_VERSION,
+        result: freshResult,
+      });
+
+      // If user explicitly reanalyzed an already-saved item, stage it for confirmation (never overwrite silently!)
+      if (options?.bypassCache) {
+        const match =
+          archive.find(
+            (it) =>
+              it.category === 'sentence' &&
+              it.canonicalKey === buildCanonicalKey('sentence', target)
+          ) ||
+          archive.find(
+            (it) =>
+              (it.category === 'vocabulary' || it.category === 'phrase') &&
+              it.canonicalKey === buildCanonicalKey(it.category, target)
+          ) ||
+          archive.find(
+            (it) =>
+              it.category === 'grammar' &&
+              it.canonicalKey === buildCanonicalKey('grammar', target)
+          );
+        if (match) {
+          setPendingReanalysis({ existingItem: match, newResult: freshResult });
+        } else {
+          setPendingReanalysis(null);
+        }
+      } else {
+        setPendingReanalysis(null);
+      }
+
+      setAnalysisResult(freshResult);
       setInputText(target);
       setActiveTab('analyzer');
     } catch (err) {
@@ -397,38 +605,93 @@ export default function App() {
 
   const syncItemToCloudIfSignedIn = (item: ArchiveItem) => {
     if (!uid) return;
-    void upsertCloudArchiveItem(uid, item).catch(() => {
-      showToast('Đã lưu cục bộ (chưa đồng bộ được lên đám mây).');
+    void upsertCloudArchiveItem(uid, item)
+      .then(() => removeSyncOutboxEntry(`upsert:${item.id}`))
+      .catch(() => {
+        void enqueueSyncOutbox(item.id, 'upsert');
+        showToast('Đã lưu cục bộ (sẽ đồng bộ khi có mạng).');
+      });
+  };
+
+  const syncRevisionToCloudIfSignedIn = (rev: ArchiveRevision) => {
+    if (!uid) return;
+    void upsertCloudRevision(uid, rev).catch(() => undefined);
+  };
+
+  const handleSaveNewItem = async (rawItem: ArchiveItem) => {
+    const item = normalizeArchiveItem({
+      ...rawItem,
+      currentVersion: rawItem.currentVersion || 1,
     });
+    const rev = buildRevisionFromItem(
+      item,
+      item.currentVersion || 1,
+      item.wordSnapshot || item.grammarSnapshot || item.sentenceSnapshot?.tier === 'deep'
+        ? 'ai_deep'
+        : 'ai_structural',
+      'Lưu mới vào Kho lưu trữ'
+    );
+    const itemWithRev: ArchiveItem = { ...item, lastRevisionId: rev.revisionId };
+
+    await saveArchiveItem(itemWithRev);
+    await saveArchiveRevision(rev);
+    localSnapshotRef.current = [itemWithRev, ...localSnapshotRef.current.filter((x) => x.id !== itemWithRev.id)];
+    setArchive(localSnapshotRef.current);
+    syncItemToCloudIfSignedIn(itemWithRev);
+    syncRevisionToCloudIfSignedIn(rev);
+    showToast(`Đã lưu “${itemWithRev.korean}” vào Kho lưu trữ.`);
   };
 
-  const handleSaveNewItem = async (item: ArchiveItem) => {
-    await saveArchiveItem(item);
-    setArchive((prev) => [item, ...prev.filter((x) => x.id !== item.id)]);
-    syncItemToCloudIfSignedIn(item);
-    showToast(`Đã lưu “${item.korean}” vào Kho lưu trữ.`);
-  };
+  const handleBatchSaveItems = async (rawItems: ArchiveItem[]) => {
+    if (rawItems.length === 0) return;
+    const prepared: ArchiveItem[] = [];
+    for (const raw of rawItems) {
+      const normalized = normalizeArchiveItem({ ...raw, currentVersion: raw.currentVersion || 1 });
+      const rev = buildRevisionFromItem(normalized, 1, 'ai_structural', 'Lưu nhanh theo lô');
+      await saveArchiveRevision(rev);
+      syncRevisionToCloudIfSignedIn(rev);
+      prepared.push({ ...normalized, lastRevisionId: rev.revisionId });
+    }
 
-  const handleBatchSaveItems = async (items: ArchiveItem[]) => {
-    if (items.length === 0) return;
-    await batchSaveArchiveItems(items);
-    const idSet = new Set(items.map((x) => x.id));
-    setArchive((prev) => [...items, ...prev.filter((x) => !idSet.has(x.id))]);
+    await batchSaveArchiveItems(prepared);
+    const idSet = new Set(prepared.map((x) => x.id));
+    localSnapshotRef.current = [...prepared, ...localSnapshotRef.current.filter((x) => !idSet.has(x.id))];
+    setArchive(localSnapshotRef.current);
     if (uid) {
-      void batchUpsertCloudArchiveItems(uid, items).catch(() => {
+      void batchUpsertCloudArchiveItems(uid, prepared).catch(() => {
+        for (const it of prepared) void enqueueSyncOutbox(it.id, 'upsert');
         showToast('Đã lưu cục bộ (chưa đồng bộ được lên đám mây).');
       });
     }
-    showToast(`Đã lưu nhanh ${items.length} kiến thức mới vào Kho lưu trữ.`);
+    showToast(`Đã lưu nhanh ${prepared.length} kiến thức mới vào Kho lưu trữ.`);
   };
 
-  const handleEditArchiveItem = async (updated: ArchiveItem) => {
+  const handleEditArchiveItem = async (rawUpdated: ArchiveItem) => {
+    const existing = archive.find((x) => x.id === rawUpdated.id);
+    const prevVersion = existing?.currentVersion || 1;
+    if (existing) {
+      const oldRev = buildRevisionFromItem(existing, prevVersion, 'manual_edit', 'Lưu bản trước khi sửa thủ công');
+      await saveArchiveRevision(oldRev);
+      syncRevisionToCloudIfSignedIn(oldRev);
+    }
+    const nextVersion = prevVersion + 1;
+    const clean = normalizeArchiveItem({
+      ...rawUpdated,
+      currentVersion: nextVersion,
+      updatedAt: Date.now(),
+    });
+    const newRev = buildRevisionFromItem(clean, nextVersion, 'manual_edit', 'Cập nhật thủ công');
+    const updated: ArchiveItem = { ...clean, lastRevisionId: newRev.revisionId };
+
     await saveArchiveItem(updated);
-    setArchive((prev) =>
-      prev.map((x) => (x.id === updated.id ? updated : x)).sort((a, b) => b.updatedAt - a.updatedAt)
-    );
+    await saveArchiveRevision(newRev);
+    localSnapshotRef.current = localSnapshotRef.current
+      .map((x) => (x.id === updated.id ? updated : x))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    setArchive(localSnapshotRef.current);
     syncItemToCloudIfSignedIn(updated);
-    showToast(`Đã cập nhật “${updated.korean}”.`);
+    syncRevisionToCloudIfSignedIn(newRev);
+    showToast(`Đã cập nhật “${updated.korean}” (v${nextVersion}).`);
   };
 
   const handleAddExampleToExisting = async (
@@ -454,7 +717,8 @@ export default function App() {
       updatedAt: Date.now(),
     };
     await saveArchiveItem(updated);
-    setArchive((prev) => [updated, ...prev.filter((x) => x.id !== updated.id)]);
+    localSnapshotRef.current = [updated, ...localSnapshotRef.current.filter((x) => x.id !== updated.id)];
+    setArchive(localSnapshotRef.current);
     syncItemToCloudIfSignedIn(updated);
     showToast(`Đã thêm ví dụ mới vào “${existing.korean}”.`);
   };
@@ -466,189 +730,370 @@ export default function App() {
   ) => {
     const existing = archive.find((item) => item.id === existingId);
     if (!existing) return;
-    const seen = new Set(existing.examples.map((ex) => ex.korean.replace(/\s+/g, '')));
-    const mergedExamples = [...existing.examples];
-    for (const ex of draft.examples) {
-      const norm = ex.korean.replace(/\s+/g, '');
-      if (norm && !seen.has(norm)) {
-        mergedExamples.push(ex);
-        seen.add(norm);
+
+    const prevVersion = existing.currentVersion || 1;
+    // Archive old version BEFORE overwriting
+    const oldRev = buildRevisionFromItem(
+      existing,
+      prevVersion,
+      draft.source || 'ai_deep',
+      'Bản lưu trước khi cập nhật snapshot'
+    );
+    await saveArchiveRevision(oldRev);
+    syncRevisionToCloudIfSignedIn(oldRev);
+
+    const policy = draft.examplePolicy ?? 'merge';
+    let nextExamples = existing.examples;
+    if (policy === 'replace') {
+      nextExamples = draft.examples.length > 0 ? draft.examples : existing.examples;
+    } else {
+      const seen = new Set(existing.examples.map((ex) => ex.korean.replace(/\s+/g, '')));
+      nextExamples = [...existing.examples];
+      for (const ex of draft.examples) {
+        const norm = ex.korean.replace(/\s+/g, '');
+        if (norm && !seen.has(norm)) {
+          nextExamples.push(ex);
+          seen.add(norm);
+        }
       }
     }
-    const updated: ArchiveItem = {
-      ...existing,
+
+    const nextCategory = draft.category || existing.category;
+    const nextDictionaryForm = draft.dictionaryForm || existing.dictionaryForm;
+    const nextKorean = draft.korean || existing.korean;
+    // Strip ALL incompatible snapshots cleanly (NEVER fall back to existing incompatible snapshot!)
+    const cleanSnapshots = sanitizeSnapshotsForCategory(nextCategory, {
+      wordSnapshot: draft.wordSnapshot,
+      grammarSnapshot: draft.grammarSnapshot,
+      sentenceSnapshot: draft.sentenceSnapshot,
+      comparisonSnapshot: draft.comparisonSnapshot,
+    });
+
+    const nextVersion = prevVersion + 1;
+    const candidateUpdated: ArchiveItem = {
+      id: existing.id,
+      createdAt: existing.createdAt,
+      srs: existing.srs,
+      folder: existing.folder,
+      tags: existing.tags,
+      importance: existing.importance,
+      category: nextCategory,
+      title: draft.title || existing.title,
+      korean: nextKorean,
+      dictionaryForm: nextDictionaryForm,
+      canonicalKey: buildCanonicalKey(nextCategory, nextDictionaryForm || nextKorean),
+      senseId: draft.senseId ?? existing.senseId,
       meaningVi: draft.meaningVi || existing.meaningVi,
-      meaningEn: draft.meaningEn || existing.meaningEn,
-      pronunciation: draft.pronunciation || existing.pronunciation,
+      meaningEn: draft.meaningEn ?? existing.meaningEn,
+      romanization: draft.romanization ?? existing.romanization,
+      pronunciation: draft.pronunciation ?? existing.pronunciation,
       explanationVi: draft.explanationVi || existing.explanationVi,
       topikLevel: draft.topikLevel || existing.topikLevel,
       topic: draft.topic || existing.topic,
-      examples: mergedExamples,
-      wordSnapshot: draft.wordSnapshot ?? existing.wordSnapshot,
-      grammarSnapshot: draft.grammarSnapshot ?? existing.grammarSnapshot,
-      sentenceSnapshot: draft.sentenceSnapshot ?? existing.sentenceSnapshot,
-      comparisonSnapshot: draft.comparisonSnapshot ?? existing.comparisonSnapshot,
+      examples: nextExamples,
+      ...cleanSnapshots,
       notes: notes ? (existing.notes ? `${existing.notes}\n${notes}` : notes) : existing.notes,
+      currentVersion: nextVersion,
       updatedAt: Date.now(),
     };
+
+    const newRev = buildRevisionFromItem(
+      candidateUpdated,
+      nextVersion,
+      draft.source || 'ai_deep',
+      'Cập nhật snapshot mới',
+      draft.changeNote
+    );
+    const updated: ArchiveItem = { ...candidateUpdated, lastRevisionId: newRev.revisionId };
+
     await saveArchiveItem(updated);
-    setArchive((prev) => [updated, ...prev.filter((x) => x.id !== updated.id)]);
+    await saveArchiveRevision(newRev);
+    localSnapshotRef.current = [updated, ...localSnapshotRef.current.filter((x) => x.id !== updated.id)];
+    setArchive(localSnapshotRef.current);
     syncItemToCloudIfSignedIn(updated);
-    showToast(`Đã cập nhật bản phân tích chi tiết cho “${existing.korean}”.`);
+    syncRevisionToCloudIfSignedIn(newRev);
+    setPendingReanalysis(null);
+    showToast(`Đã cập nhật “${updated.korean}” lên phiên bản v${nextVersion}.`);
+  };
+
+  const handleRestoreRevision = async (itemId: string, revision: ArchiveRevision) => {
+    const existing = archive.find((item) => item.id === itemId);
+    if (!existing) return;
+
+    const nextVersion = (existing.currentVersion || 1) + 1;
+    const cleanSnapshots = sanitizeSnapshotsForCategory(revision.category, {
+      wordSnapshot: revision.wordSnapshot,
+      grammarSnapshot: revision.grammarSnapshot,
+      sentenceSnapshot: revision.sentenceSnapshot,
+      comparisonSnapshot: revision.comparisonSnapshot,
+    });
+
+    const restoredCandidate: ArchiveItem = {
+      ...existing,
+      // Keep id, createdAt, srs, folder, tags, importance, notes intact!
+      category: revision.category,
+      title: revision.title,
+      korean: revision.korean,
+      dictionaryForm: revision.dictionaryForm,
+      canonicalKey: buildCanonicalKey(revision.category, revision.dictionaryForm || revision.korean),
+      meaningVi: revision.meaningVi,
+      meaningEn: revision.meaningEn,
+      pronunciation: revision.pronunciation,
+      explanationVi: revision.explanationVi,
+      examples: revision.examples,
+      ...cleanSnapshots,
+      currentVersion: nextVersion,
+      updatedAt: Date.now(),
+    };
+
+    const newRev = buildRevisionFromItem(
+      restoredCandidate,
+      nextVersion,
+      'restore',
+      `Khôi phục từ phiên bản v${revision.version}`
+    );
+    const finalItem: ArchiveItem = { ...restoredCandidate, lastRevisionId: newRev.revisionId };
+
+    await saveArchiveItem(finalItem);
+    await saveArchiveRevision(newRev);
+    localSnapshotRef.current = [finalItem, ...localSnapshotRef.current.filter((x) => x.id !== finalItem.id)];
+    setArchive(localSnapshotRef.current);
+    syncItemToCloudIfSignedIn(finalItem);
+    syncRevisionToCloudIfSignedIn(newRev);
+    showToast(`Đã khôi phục “${finalItem.korean}” về nội dung v${revision.version} (tạo v${nextVersion}).`);
+  };
+
+  const handleConfirmPendingReanalysis = async () => {
+    if (!pendingReanalysis) return;
+    const { existingItem, newResult } = pendingReanalysis;
+    if (existingItem.category === 'sentence' && newResult.sentence) {
+      await handleUpdateExistingSnapshot(
+        existingItem.id,
+        {
+          category: 'sentence',
+          title: newResult.sentence.original,
+          korean: newResult.sentence.original,
+          dictionaryForm: newResult.sentence.original,
+          canonicalKey: newResult.sentence.original,
+          meaningVi: newResult.sentence.naturalTranslationVi,
+          meaningEn: newResult.sentence.englishTranslation,
+          pronunciation: newResult.sentence.actualPronunciation,
+          explanationVi: newResult.sentence.notesVi || existingItem.explanationVi,
+          topikLevel: newResult.sentence.topikLevel || existingItem.topikLevel,
+          topic: newResult.sentence.politenessLevelVi || existingItem.topic,
+          examples: [{ korean: newResult.sentence.original, vietnamese: newResult.sentence.naturalTranslationVi }],
+          sentenceSnapshot: newResult,
+          source: newResult.tier === 'deep' ? 'ai_deep' : 'ai_structural',
+          examplePolicy: 'merge',
+        },
+        ''
+      );
+    } else if (
+      (existingItem.category === 'vocabulary' || existingItem.category === 'phrase') &&
+      newResult.wordDetail
+    ) {
+      const w = newResult.wordDetail;
+      await handleUpdateExistingSnapshot(
+        existingItem.id,
+        {
+          category: existingItem.category,
+          title: w.dictionaryForm,
+          korean: w.dictionaryForm,
+          dictionaryForm: w.dictionaryForm,
+          canonicalKey: w.dictionaryForm,
+          meaningVi: w.meaningVi,
+          meaningEn: w.meaningEn,
+          pronunciation: w.pronunciation || w.hangulReading,
+          explanationVi: w.detailedExplanationVi,
+          topikLevel: w.topikLevel || existingItem.topikLevel,
+          topic: w.topic || existingItem.topic,
+          examples: w.examples,
+          wordSnapshot: w,
+          source: 'ai_deep',
+          examplePolicy: 'merge',
+        },
+        ''
+      );
+    } else if (existingItem.category === 'grammar' && newResult.grammarDetail) {
+      const g = newResult.grammarDetail;
+      await handleUpdateExistingSnapshot(
+        existingItem.id,
+        {
+          category: 'grammar',
+          title: g.pattern,
+          korean: g.pattern,
+          dictionaryForm: g.pattern,
+          canonicalKey: g.pattern,
+          meaningVi: g.meaningVi,
+          meaningEn: g.meaningEn,
+          explanationVi: `${g.usageVi}\n${g.attachmentRulesVi}`,
+          topikLevel: g.topikLevel || existingItem.topikLevel,
+          topic: g.topic || existingItem.topic,
+          examples: g.examples,
+          grammarSnapshot: g,
+          source: 'ai_deep',
+          examplePolicy: 'merge',
+        },
+        ''
+      );
+    }
   };
 
   const handleDeleteArchiveItem = async (id: string) => {
     await deleteArchiveItem(id);
-    setArchive((prev) => prev.filter((item) => item.id !== id));
+    await recordTombstone(id);
+    localSnapshotRef.current = localSnapshotRef.current.filter((item) => item.id !== id);
+    setArchive(localSnapshotRef.current);
     if (uid) {
-      void deleteCloudArchiveItem(uid, id).catch(() => {
-        showToast('Đã xóa cục bộ (chưa đồng bộ được thao tác xóa).');
-      });
+      void deleteCloudArchiveItem(uid, id)
+        .then(() => removeSyncOutboxEntry(`delete:${id}`))
+        .catch(() => {
+          void enqueueSyncOutbox(id, 'delete');
+          showToast('Đã xóa cục bộ (sẽ đồng bộ khi có mạng).');
+        });
     }
     showToast('Đã xóa mục khỏi Kho lưu trữ.');
   };
 
+  /**
+   * STRICT category-based routing when opening an existing archive item.
+   * NEVER checks wordSnapshot before grammarSnapshot. NEVER calls AI.
+   */
   const handleOpenExistingArchive = (item: ArchiveItem) => {
     setSelectedMorpheme(null);
     setSelectedNode(null);
+    setPendingReanalysis(null);
 
-    if (item.category === 'sentence' && item.sentenceSnapshot) {
-      setAnalysisResult(item.sentenceSnapshot);
-      setInputText(item.sentenceSnapshot.inputRaw);
-      setActiveTab('analyzer');
-      showToast('Đã mở lại toàn bộ phân tích câu đã lưu.');
-      return;
-    }
-    if (item.wordSnapshot) {
-      setAnalysisResult({
-        id: `reopen-${item.id}`,
-        inputRaw: item.korean,
-        detectedLanguage: 'Korean',
-        contentType: item.category === 'phrase' ? 'phrase' : 'word',
-        contentTypeLabelVi: item.category === 'phrase' ? 'Cụm từ & Thành ngữ' : 'Từ vựng (Word)',
-        confidence: 'high',
-        wordDetail: item.wordSnapshot,
-        vocabularyList: [],
-        grammarList: [],
-        analyzedAt: item.updatedAt,
-      });
-      setInputText(item.korean);
-      setActiveTab('analyzer');
-      return;
-    }
-    if (item.grammarSnapshot) {
-      setAnalysisResult({
-        id: `reopen-${item.id}`,
-        inputRaw: item.korean,
-        detectedLanguage: 'Korean',
-        contentType: 'grammar',
-        contentTypeLabelVi: 'Ngữ pháp (Grammar)',
-        confidence: 'high',
-        grammarDetail: item.grammarSnapshot,
-        vocabularyList: [],
-        grammarList: [],
-        analyzedAt: item.updatedAt,
-      });
-      setInputText(item.korean);
-      setActiveTab('analyzer');
-      return;
-    }
-    if (item.comparisonSnapshot) {
-      setAnalysisResult({
-        id: `reopen-${item.id}`,
-        inputRaw: item.korean,
-        detectedLanguage: 'Korean',
-        contentType: 'comparison',
-        contentTypeLabelVi: 'So sánh (Comparison)',
-        confidence: 'high',
-        comparisonDetail: item.comparisonSnapshot,
-        vocabularyList: [],
-        grammarList: [],
-        analyzedAt: item.updatedAt,
-      });
-      setInputText(item.korean);
-      setActiveTab('analyzer');
-      return;
-    }
-
-    if (item.category === 'grammar') {
-      setAnalysisResult({
-        id: `reopen-${item.id}`,
-        inputRaw: item.korean,
-        detectedLanguage: 'Korean',
-        contentType: 'grammar',
-        contentTypeLabelVi: 'Ngữ pháp (Đã lưu)',
-        confidence: 'high',
-        grammarDetail: {
-          id: item.id,
-          name: item.title,
-          pattern: item.dictionaryForm || item.korean,
-          canonicalKey: item.canonicalKey,
-          formula: item.dictionaryForm || item.korean,
-          meaningVi: item.meaningVi,
-          meaningEn: item.meaningEn || '',
-          usageVi: item.explanationVi || item.notes || item.meaningVi,
-          attachmentRulesVi: item.notes || 'Xem ví dụ minh họa bên dưới để nhớ cách kết hợp.',
-          examples: item.examples,
-          topikLevel: item.topikLevel,
-          topic: item.topic,
-        },
-        vocabularyList: [],
-        grammarList: [],
-        analyzedAt: item.updatedAt,
-      });
-    } else if (item.category === 'comparison') {
-      setAnalysisResult({
-        id: `reopen-${item.id}`,
-        inputRaw: item.korean,
-        detectedLanguage: 'Korean',
-        contentType: 'comparison',
-        contentTypeLabelVi: 'So sánh (Đã lưu)',
-        confidence: 'high',
-        generalExplanationVi: item.explanationVi || item.meaningVi,
-        vocabularyList: [],
-        grammarList: [],
-        analyzedAt: item.updatedAt,
-      });
-    } else {
-      setAnalysisResult({
-        id: `reopen-${item.id}`,
-        inputRaw: item.korean,
-        detectedLanguage: 'Korean',
-        contentType: item.category === 'phrase' ? 'phrase' : item.category === 'sentence' ? 'sentence' : 'word',
-        contentTypeLabelVi:
-          item.category === 'phrase'
-            ? 'Cụm từ & Thành ngữ (Đã lưu)'
-            : item.category === 'sentence'
-              ? 'Câu (Đã lưu)'
-              : 'Từ vựng (Đã lưu)',
-        confidence: 'high',
-        wordDetail: {
-          id: item.id,
-          word: item.korean,
-          dictionaryForm: item.dictionaryForm || item.korean,
-          canonicalKey: item.canonicalKey,
-          romanization: item.romanization || '',
-          pronunciation: item.pronunciation,
-          pos: 'unknown',
-          posLabelVi:
+    switch (item.category) {
+      case 'grammar': {
+        setAnalysisResult({
+          id: `reopen-${item.id}`,
+          inputRaw: item.korean,
+          detectedLanguage: 'Korean',
+          contentType: 'grammar',
+          contentTypeLabelVi: item.grammarSnapshot ? 'Ngữ pháp (Grammar)' : 'Ngữ pháp (Cơ bản)',
+          confidence: 'high',
+          grammarDetail: item.grammarSnapshot ?? {
+            id: item.id,
+            name: item.title,
+            pattern: item.dictionaryForm || item.korean,
+            canonicalPattern: item.dictionaryForm || item.korean,
+            canonicalKey: item.canonicalKey,
+            formula: item.dictionaryForm || item.korean,
+            meaningVi: item.meaningVi,
+            meaningEn: item.meaningEn || '',
+            usageVi: item.explanationVi || item.notes || item.meaningVi,
+            attachmentRulesVi: item.notes || 'Chưa có quy tắc ghép chi tiết — nhấn Phân tích lại để bổ sung.',
+            examples: item.examples,
+            topikLevel: item.topikLevel,
+            topic: item.topic,
+          },
+          vocabularyList: [],
+          grammarList: [],
+          analyzedAt: item.updatedAt,
+        });
+        break;
+      }
+      case 'sentence': {
+        if (item.sentenceSnapshot?.sentence) {
+          setAnalysisResult(item.sentenceSnapshot);
+          setInputText(item.sentenceSnapshot.inputRaw || item.korean);
+        } else {
+          setAnalysisResult({
+            id: `reopen-${item.id}`,
+            inputRaw: item.korean,
+            detectedLanguage: 'Korean',
+            contentType: 'sentence',
+            contentTypeLabelVi: 'Câu (Cơ bản)',
+            confidence: 'high',
+            sentence: {
+              original: item.korean,
+              naturalTranslationVi: item.meaningVi,
+              literalTranslationVi: item.explanationVi || item.meaningVi,
+              englishTranslation: item.meaningEn || '',
+              romanization: '',
+              actualPronunciation: item.pronunciation || '',
+              topikLevel: item.topikLevel || 1,
+              politenessLevelVi: item.topic || '',
+              notesVi: item.notes || 'Bản ghi chưa có cây cú pháp chi tiết.',
+              morphemes: [],
+              parseTree: {
+                id: 'fallback-root',
+                labelVi: 'Câu',
+                labelEn: 'Sentence',
+                role: 'root',
+                koreanText: item.korean,
+                meaningVi: item.meaningVi,
+                functionVi: 'Câu đã lưu',
+                morphemeIds: [],
+              },
+            },
+            vocabularyList: [],
+            grammarList: [],
+            analyzedAt: item.updatedAt,
+          });
+          setInputText(item.korean);
+        }
+        setActiveTab('analyzer');
+        showToast('Đã mở lại câu từ Kho lưu trữ.');
+        return;
+      }
+      case 'comparison': {
+        setAnalysisResult({
+          id: `reopen-${item.id}`,
+          inputRaw: item.korean,
+          detectedLanguage: 'Korean',
+          contentType: 'comparison',
+          contentTypeLabelVi: item.comparisonSnapshot ? 'So sánh (Comparison)' : 'So sánh (Cơ bản)',
+          confidence: 'high',
+          comparisonDetail: item.comparisonSnapshot,
+          generalExplanationVi: item.explanationVi || item.meaningVi,
+          vocabularyList: [],
+          grammarList: [],
+          analyzedAt: item.updatedAt,
+        });
+        break;
+      }
+      case 'vocabulary':
+      case 'phrase': {
+        setAnalysisResult({
+          id: `reopen-${item.id}`,
+          inputRaw: item.korean,
+          detectedLanguage: 'Korean',
+          contentType: item.category === 'phrase' ? 'phrase' : 'word',
+          contentTypeLabelVi:
             item.category === 'phrase'
-              ? 'Cụm từ / Thành ngữ'
-              : item.category === 'sentence'
-                ? 'Câu đã lưu'
-                : 'Từ vựng',
-          meaningVi: item.meaningVi,
-          meaningEn: item.meaningEn || '',
-          detailedExplanationVi: item.explanationVi || item.notes || item.meaningVi,
-          examples: item.examples,
-          topic: item.topic,
-          topikLevel: item.topikLevel,
-        },
-        vocabularyList: [],
-        grammarList: [],
-        analyzedAt: item.updatedAt,
-      });
+              ? item.wordSnapshot
+                ? 'Cụm từ & Thành ngữ'
+                : 'Cụm từ & Thành ngữ (Cơ bản)'
+              : item.wordSnapshot
+                ? 'Từ vựng (Word)'
+                : 'Từ vựng (Cơ bản)',
+          confidence: 'high',
+          wordDetail: item.wordSnapshot ?? {
+            id: item.id,
+            word: item.korean,
+            dictionaryForm: item.dictionaryForm || item.korean,
+            canonicalKey: item.canonicalKey,
+            romanization: item.romanization || '',
+            pronunciation: item.pronunciation,
+            pos: 'unknown',
+            posLabelVi: item.category === 'phrase' ? 'Cụm từ / Thành ngữ' : 'Từ vựng',
+            meaningVi: item.meaningVi,
+            meaningEn: item.meaningEn || '',
+            detailedExplanationVi: item.explanationVi || item.notes || item.meaningVi,
+            examples: item.examples,
+            topic: item.topic,
+            topikLevel: item.topikLevel,
+          },
+          vocabularyList: [],
+          grammarList: [],
+          analyzedAt: item.updatedAt,
+        });
+        break;
+      }
     }
+
     setInputText(item.korean);
     setActiveTab('analyzer');
     showToast(`Đã mở “${item.korean}” từ Kho lưu trữ.`);
@@ -731,6 +1176,34 @@ export default function App() {
               hasResult={Boolean(analysisResult)}
             />
 
+            {pendingReanalysis && (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-[#EAAF3E]/65 bg-[#FFDB7B]/35 px-5 py-3.5 text-xs dark:border-[#FFDB7B]/45 dark:bg-[#EAAF3E]/20">
+                <div className="font-bold text-[#5C3A06] dark:text-[#FFE099]">
+                  Đã có kết quả phân tích mới cho “{pendingReanalysis.existingItem.korean}” (bản đã lưu v
+                  {pendingReanalysis.existingItem.currentVersion || 1} vẫn được giữ nguyên).
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmPendingReanalysis()}
+                    className="rounded-full bg-[#315236] px-3.5 py-1.5 font-extrabold text-white hover:bg-[#233B27] dark:bg-[#B9D672] dark:text-[#232F17]"
+                  >
+                    Cập nhật kiến thức đã lưu
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleOpenExistingArchive(pendingReanalysis.existingItem);
+                      setPendingReanalysis(null);
+                    }}
+                    className="rounded-full border border-[#EBD8C3] bg-[#FFFDF9] px-3.5 py-1.5 font-bold text-[#5C412E] hover:bg-[#F9E5CC]/70 dark:border-[#523E33] dark:bg-[#2E231D] dark:text-[#E8D4C2]"
+                  >
+                    Giữ bản cũ
+                  </button>
+                </div>
+              </div>
+            )}
+
             {analysisResult && (
               <div className="space-y-5">
                 {analysisResult.sentence ? (
@@ -754,8 +1227,10 @@ export default function App() {
                     onRequestSave={setSaveDraft}
                     onRequestBatchSave={setBatchDrafts}
                     onOpenExistingArchive={handleOpenExistingArchive}
-                    onAnalyzeParagraphSentence={(txt) => void handleAnalyze(txt)}
+                    onAnalyzeParagraphSentence={(txt) => void handleAnalyze(txt, { tier: 'structural' })}
                     onDeepAnalyzeAll={() => void handleDeepAnalyzeAll()}
+                    onReanalyzeFresh={(txt) => void handleAnalyze(txt, { bypassCache: true, tier: 'deep' })}
+                    onViewHistory={setHistoryItem}
                     isDeepAnalyzing={isDeepAnalyzing}
                     onSubTabChange={setSentenceSubTab}
                   />
@@ -765,7 +1240,8 @@ export default function App() {
                     archive={archive}
                     onRequestSave={setSaveDraft}
                     onOpenExistingArchive={handleOpenExistingArchive}
-                    onReanalyzeDeep={(txt) => void handleAnalyze(txt)}
+                    onReanalyzeDeep={(txt) => void handleAnalyze(txt, { bypassCache: true, tier: 'deep' })}
+                    onViewHistory={setHistoryItem}
                   />
                 ) : analysisResult.grammarDetail ? (
                   <GrammarAnalyzerView
@@ -774,7 +1250,8 @@ export default function App() {
                     onRequestSave={setSaveDraft}
                     onOpenExistingArchive={handleOpenExistingArchive}
                     onPracticeGrammar={(item) => handleStartReview([item])}
-                    onReanalyzeDeep={(txt) => void handleAnalyze(txt)}
+                    onReanalyzeDeep={(txt) => void handleAnalyze(txt, { bypassCache: true, tier: 'deep' })}
+                    onViewHistory={setHistoryItem}
                   />
                 ) : analysisResult.comparisonDetail ? (
                   <ComparisonAnalyzerView
@@ -793,7 +1270,7 @@ export default function App() {
                     onRequestBatchSave={setBatchDrafts}
                     onOpenExistingArchive={handleOpenExistingArchive}
                     onPracticeGrammar={(item) => handleStartReview([item])}
-                    onReanalyzeDeep={(txt) => void handleAnalyze(txt)}
+                    onReanalyzeDeep={(txt) => void handleAnalyze(txt, { bypassCache: true, tier: 'deep' })}
                   />
                 ) : (
                   <div className="rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-6 text-sm leading-relaxed text-[#6B4F3E] shadow-[0_6px_24px_-10px_rgba(170,105,91,0.14)] dark:border-[#523E33] dark:bg-[#2E231D] dark:text-[#E8D4C2]">
@@ -816,6 +1293,7 @@ export default function App() {
             onStartReview={handleStartReview}
             onOpenSavedItem={handleOpenExistingArchive}
             onEditItem={setEditingItem}
+            onViewHistory={setHistoryItem}
             onDeleteItem={(id) => void handleDeleteArchiveItem(id)}
             onGoToAnalyzer={() => setActiveTab('analyzer')}
           />
@@ -888,9 +1366,19 @@ export default function App() {
         />
       )}
 
+      {/* Knowledge Revision History Modal */}
+      {historyItem && (
+        <RevisionHistoryModal
+          item={historyItem}
+          onClose={() => setHistoryItem(null)}
+          onRestore={handleRestoreRevision}
+        />
+      )}
+
       {/* Account, Sync & Data Backup Modal */}
       {showDataModal && (
         <DataPrivacyModal
+          archive={archive}
           archiveCount={archive.length}
           user={user}
           localUnsyncedCount={localUnsyncedItems.length}
@@ -900,6 +1388,7 @@ export default function App() {
           onPushLocalToCloud={handlePushLocalToCloud}
           onClose={() => setShowDataModal(false)}
           onArchiveReplaced={(next) => {
+            localSnapshotRef.current = next;
             setArchive(next);
             if (uid && next.length > 0) {
               void batchUpsertCloudArchiveItems(uid, next).catch(() => undefined);

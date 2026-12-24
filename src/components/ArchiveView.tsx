@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Flame, Pencil, Play, Search, Trash2, Volume2 } from 'lucide-react';
+import { Flame, History, Pencil, Play, Search, Trash2, Volume2 } from 'lucide-react';
 import { ArchiveCategory, ArchiveItem, MasteryStatus } from '../types/hangul';
 import { computeArchiveMetrics, DAY_MS, formatIntervalLabelVi, isDueForReview } from '../utils/srs';
 import { StreakState } from '../utils/streak';
@@ -12,6 +12,7 @@ interface ArchiveViewProps {
   onStartReview: (items?: ArchiveItem[]) => void;
   onOpenSavedItem: (item: ArchiveItem) => void;
   onEditItem: (item: ArchiveItem) => void;
+  onViewHistory?: (item: ArchiveItem) => void;
   onDeleteItem: (id: string) => void;
   onGoToAnalyzer: () => void;
 }
@@ -55,6 +56,7 @@ export function ArchiveView({
   onStartReview,
   onOpenSavedItem,
   onEditItem,
+  onViewHistory,
   onDeleteItem,
   onGoToAnalyzer,
 }: ArchiveViewProps) {
@@ -391,6 +393,17 @@ export function ArchiveView({
                   >
                     <Pencil className="h-3.5 w-3.5" />
                   </button>
+                  {onViewHistory && (
+                    <button
+                      type="button"
+                      onClick={() => onViewHistory(item)}
+                      title={`Lịch sử phiên bản (v${item.currentVersion || 1})`}
+                      aria-label={`Lịch sử phiên bản ${item.korean}`}
+                      className="rounded-full p-2 text-[#8C6B59] hover:bg-[#C8E4E8]/60 hover:text-[#2D4F5C] dark:text-[#D8BFA9] dark:hover:bg-[#6C909E]/30 dark:hover:text-[#C8E4E8]"
+                    >
+                      <History className="h-3.5 w-3.5" />
+                    </button>
+                  )}
 
                   {confirmDeleteId === item.id ? (
                     <div className="flex items-center gap-1">

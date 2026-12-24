@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bookmark, BookmarkCheck, Layers, Loader2, Sparkles, Volume2, X } from 'lucide-react';
+import { Bookmark, BookmarkCheck, History, Layers, Loader2, RefreshCw, Sparkles, Volume2, X } from 'lucide-react';
 import {
   AnalysisResult,
   AnalyzerSubTab,
@@ -10,7 +10,7 @@ import {
   SyntaxNode,
   WordAnalysisItem,
 } from '../types/hangul';
-import { computePartialCoverage, findArchiveDuplicate } from '../utils/archiveMatch';
+import { computePartialCoverage, findArchiveDuplicate, lookupArchiveKnowledge } from '../utils/archiveMatch';
 import { getPosSpec } from '../utils/colorSystem';
 import { speakKorean } from '../utils/tts';
 import { ParseTreeViewer } from './ParseTreeViewer';
@@ -30,6 +30,8 @@ interface SentenceAnalyzerViewProps {
   onOpenExistingArchive: (item: ArchiveItem) => void;
   onAnalyzeParagraphSentence?: (text: string) => void;
   onDeepAnalyzeAll?: () => void;
+  onReanalyzeFresh?: (text: string) => void;
+  onViewHistory?: (item: ArchiveItem) => void;
   isDeepAnalyzing?: boolean;
   onSubTabChange?: (tab: AnalyzerSubTab) => void;
 }
@@ -47,6 +49,8 @@ export function SentenceAnalyzerView({
   onOpenExistingArchive,
   onAnalyzeParagraphSentence,
   onDeepAnalyzeAll,
+  onReanalyzeFresh,
+  onViewHistory,
   isDeepAnalyzing,
   onSubTabChange,
 }: SentenceAnalyzerViewProps) {
@@ -258,12 +262,22 @@ export function SentenceAnalyzerView({
 
       {/* Sentence Summary Card */}
       <div className="rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-5 shadow-[0_8px_28px_-12px_rgba(170,105,91,0.16)] sm:p-6 dark:border-[#523E33] dark:bg-[#2E231D]">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="flex flex-col gap-4">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#735343] dark:text-[#D8BFA9]">
               <span className="rounded-full bg-[#FEE8DD] px-2.5 py-0.5 font-extrabold text-[#B84A24] dark:bg-[#3A2C24] dark:text-[#FFB76D]">
                 {result.contentTypeLabelVi}
               </span>
+              {result.tier === 'structural' && (
+                <span className="rounded-full bg-[#C8E4E8]/60 px-2 py-0.5 text-[10px] font-extrabold text-[#2D4F5C] dark:bg-[#6C909E]/30 dark:text-[#C8E4E8]">
+                  Tầng 1 · Cấu trúc
+                </span>
+              )}
+              {result.reusedFromArchive && (
+                <span className="rounded-full bg-[#B2D0B5]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#315236] dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]">
+                  Đã tái sử dụng Archive
+                </span>
+              )}
               <span className="tabular-nums font-bold">TOPIK {sentence.topikLevel}</span>
               {sentence.politenessLevelVi && (
                 <>
@@ -337,6 +351,28 @@ export function SentenceAnalyzerView({
                 Lưu nhanh ({unsavedBatchDrafts.length})
               </button>
             )}
+            {onReanalyzeFresh && (
+              <button
+                type="button"
+                onClick={() => onReanalyzeFresh(sentence.original)}
+                title="Bỏ qua bộ nhớ đệm và phân tích lại bằng AI"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#EBD8C3] bg-[#FFFDF9] px-3 py-2 text-xs font-bold text-[#6B4F3E] hover:bg-[#F9E5CC]/60 whitespace-nowrap shrink-0 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Phân tích lại
+              </button>
+            )}
+            {sentenceDupStatus.state === 'exact' && onViewHistory && (
+              <button
+                type="button"
+                onClick={() => onViewHistory(sentenceDupStatus.existing)}
+                title={`Xem lịch sử phiên bản (v${sentenceDupStatus.existing.currentVersion || 1})`}
+                className="inline-flex items-center gap-1 rounded-full border border-[#EBD8C3] bg-[#FFFDF9] px-3 py-2 text-xs font-bold text-[#6B4F3E] hover:bg-[#F9E5CC]/60 whitespace-nowrap shrink-0 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2]"
+              >
+                <History className="h-3.5 w-3.5" />
+                v{sentenceDupStatus.existing.currentVersion || 1}
+              </button>
+            )}
             {sentenceDupStatus.state === 'exact' ? (
               <button
                 type="button"
@@ -345,7 +381,7 @@ export function SentenceAnalyzerView({
                 className="inline-flex items-center gap-1.5 rounded-full border border-[#9FAF64]/55 bg-[#B2D0B5]/45 px-4 py-2 text-xs font-extrabold text-[#315236] transition-colors hover:bg-[#B2D0B5]/65 whitespace-nowrap shrink-0 dark:border-[#B2D0B5]/50 dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]"
               >
                 <BookmarkCheck className="h-3.5 w-3.5" />
-                Đã lưu · Cập nhật
+                Cập nhật kiến thức đã lưu
               </button>
             ) : (
               <button
@@ -477,10 +513,9 @@ export function SentenceAnalyzerView({
               </h3>
               <div className="grid gap-3.5 md:grid-cols-2">
                 {result.vocabularyList.map((w) => {
-                  const dup = findArchiveDuplicate(archive, {
+                  const knowledge = lookupArchiveKnowledge(archive, {
                     category: 'vocabulary',
-                    dictionaryForm: w.dictionaryForm,
-                    korean: w.word,
+                    form: w.dictionaryForm || w.word,
                     meaningVi: w.meaningInContextVi || w.meaningVi,
                   });
                   return (
@@ -491,10 +526,25 @@ export function SentenceAnalyzerView({
                       <div>
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <div className="flex items-baseline gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <span className="font-korean text-lg font-bold text-[#4E3629] dark:text-[#FDF3E7]">
                                 {w.dictionaryForm}
                               </span>
+                              {knowledge.status === 'saved_deep' && (
+                                <span className="rounded-full bg-[#B2D0B5]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#315236] dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]">
+                                  Đã lưu (Sâu)
+                                </span>
+                              )}
+                              {knowledge.status === 'saved_basic' && (
+                                <span className="rounded-full bg-[#FFDB7B]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#734A08] dark:bg-[#EAAF3E]/25 dark:text-[#FFE099]">
+                                  Đã lưu (Cơ bản)
+                                </span>
+                              )}
+                              {knowledge.status === 'new' && (
+                                <span className="rounded-full bg-[#C8E4E8]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#2D4F5C] dark:bg-[#6C909E]/25 dark:text-[#C8E4E8]">
+                                  Mới
+                                </span>
+                              )}
                             </div>
                             <div className="mt-0.5 text-xs font-semibold text-[#735343] dark:text-[#D8BFA9]">
                               {w.posLabelVi} · TOPIK {w.topikLevel}
@@ -518,21 +568,32 @@ export function SentenceAnalyzerView({
                         </p>
                       </div>
 
-                      <div className="mt-3 flex items-center justify-between gap-2 border-t border-dashed border-[#EBD8C3] pt-2.5 text-xs dark:border-[#523E33]">
-                        <button
-                          type="button"
-                          onClick={() => setDetailWord(w)}
-                          className="font-bold text-[#2D4F5C] hover:underline whitespace-nowrap shrink-0 dark:text-[#C8E4E8]"
-                        >
-                          Xem chi tiết →
-                        </button>
-                        {dup.state === 'exact' ? (
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-[#EBD8C3] pt-2.5 text-xs dark:border-[#523E33]">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setDetailWord(w)}
+                            className="font-bold text-[#2D4F5C] hover:underline whitespace-nowrap shrink-0 dark:text-[#C8E4E8]"
+                          >
+                            Xem chi tiết →
+                          </button>
+                          {knowledge.item && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenExistingArchive(knowledge.item!)}
+                              className="font-bold text-[#6B4F3E] hover:underline whitespace-nowrap shrink-0 dark:text-[#E8D4C2]"
+                            >
+                              Xem đã lưu
+                            </button>
+                          )}
+                        </div>
+                        {knowledge.item ? (
                           <button
                             type="button"
                             onClick={() => handleSaveWord(w)}
                             className="rounded-full bg-[#B2D0B5]/45 px-3 py-1 font-bold text-[#315236] hover:bg-[#B2D0B5]/70 whitespace-nowrap shrink-0 dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]"
                           >
-                            Đã lưu · Cập nhật
+                            Cập nhật
                           </button>
                         ) : (
                           <button
@@ -641,10 +702,9 @@ export function SentenceAnalyzerView({
             </div>
           ) : (
             result.grammarList.map((g) => {
-              const dup = findArchiveDuplicate(archive, {
+              const knowledge = lookupArchiveKnowledge(archive, {
                 category: 'grammar',
-                dictionaryForm: g.pattern,
-                korean: g.pattern,
+                form: g.canonicalPattern || g.pattern,
                 meaningVi: g.meaningVi,
               });
               return (
@@ -655,8 +715,23 @@ export function SentenceAnalyzerView({
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="text-xs font-semibold text-[#735343] dark:text-[#D8BFA9]">
-                          {g.name} · TOPIK {g.topikLevel}
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[#735343] dark:text-[#D8BFA9]">
+                          <span>{g.name} · TOPIK {g.topikLevel}</span>
+                          {knowledge.status === 'saved_deep' && (
+                            <span className="rounded-full bg-[#B2D0B5]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#315236] dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]">
+                              Đã lưu (Sâu)
+                            </span>
+                          )}
+                          {knowledge.status === 'saved_basic' && (
+                            <span className="rounded-full bg-[#FFDB7B]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#734A08] dark:bg-[#EAAF3E]/25 dark:text-[#FFE099]">
+                              Đã lưu (Cơ bản)
+                            </span>
+                          )}
+                          {knowledge.status === 'new' && (
+                            <span className="rounded-full bg-[#C8E4E8]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#2D4F5C] dark:bg-[#6C909E]/25 dark:text-[#C8E4E8]">
+                              Mới
+                            </span>
+                          )}
                         </div>
                         <h4 className="font-korean mt-0.5 text-lg font-bold text-[#4E3629] dark:text-[#FDF3E7]">
                           {g.pattern}
@@ -670,7 +745,7 @@ export function SentenceAnalyzerView({
                         >
                           Chi tiết
                         </button>
-                        {dup.state === 'exact' ? (
+                        {knowledge.item ? (
                           <button
                             type="button"
                             onClick={() => handleSaveGrammar(g)}

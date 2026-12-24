@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -14,7 +15,8 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { ArchiveItem, ReviewAttempt } from '../types/hangul';
+import { ArchiveItem, ArchiveRevision, ReviewAttempt } from '../types/hangul';
+import { normalizeArchiveItem } from '../utils/archiveMatch';
 import { StreakState, normalizeStreakState } from '../utils/streak';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
@@ -52,7 +54,21 @@ function stripUndefined<T>(input: T): T {
   return input;
 }
 
-function toArchivePayload(item: ArchiveItem, uid: string) {
+const OPTIONAL_ARCHIVE_KEYS = [
+  'senseId',
+  'meaningEn',
+  'romanization',
+  'pronunciation',
+  'wordSnapshot',
+  'grammarSnapshot',
+  'sentenceSnapshot',
+  'comparisonSnapshot',
+  'lastRevisionId',
+  'linkedKnowledgeRefs',
+] as const;
+
+function toArchivePayload(rawItem: ArchiveItem, uid: string) {
+  const item = normalizeArchiveItem(rawItem);
   const id = sanitizeDocId(item.id);
   const topik = Math.min(6, Math.max(1, Math.round(item.topikLevel || 1)));
   const importance = item.importance === 1 || item.importance === 3 ? item.importance : 2;
@@ -115,12 +131,19 @@ function toArchivePayload(item: ArchiveItem, uid: string) {
   if (item.grammarSnapshot) payload.grammarSnapshot = stripUndefined(item.grammarSnapshot);
   if (item.sentenceSnapshot) payload.sentenceSnapshot = stripUndefined(item.sentenceSnapshot);
   if (item.comparisonSnapshot) payload.comparisonSnapshot = stripUndefined(item.comparisonSnapshot);
+  if (typeof item.currentVersion === 'number' && Number.isFinite(item.currentVersion) && item.currentVersion >= 1) {
+    payload.currentVersion = Math.min(100000, Math.max(1, Math.round(item.currentVersion)));
+  }
+  if (item.lastRevisionId) payload.lastRevisionId = clampStr(item.lastRevisionId, 128);
+  if (Array.isArray(item.linkedKnowledgeRefs) && item.linkedKnowledgeRefs.length > 0) {
+    payload.linkedKnowledgeRefs = stripUndefined(item.linkedKnowledgeRefs.slice(0, 100));
+  }
 
   return { id, payload };
 }
 
 function fromFirestoreArchiveDoc(data: Record<string, unknown>): ArchiveItem {
-  return {
+  return normalizeArchiveItem({
     id: String(data.id || ''),
     canonicalKey: String(data.canonicalKey || ''),
     senseId: typeof data.senseId === 'string' ? data.senseId : undefined,
@@ -144,10 +167,15 @@ function fromFirestoreArchiveDoc(data: Record<string, unknown>): ArchiveItem {
     grammarSnapshot: data.grammarSnapshot as ArchiveItem['grammarSnapshot'],
     sentenceSnapshot: data.sentenceSnapshot as ArchiveItem['sentenceSnapshot'],
     comparisonSnapshot: data.comparisonSnapshot as ArchiveItem['comparisonSnapshot'],
+    currentVersion: typeof data.currentVersion === 'number' ? data.currentVersion : undefined,
+    lastRevisionId: typeof data.lastRevisionId === 'string' ? data.lastRevisionId : undefined,
+    linkedKnowledgeRefs: Array.isArray(data.linkedKnowledgeRefs)
+      ? (data.linkedKnowledgeRefs as ArchiveItem['linkedKnowledgeRefs'])
+      : undefined,
     srs: data.srs as ArchiveItem['srs'],
     createdAt: Number(data.clientCreatedAt) || Date.now(),
     updatedAt: Number(data.clientUpdatedAt) || Date.now(),
-  };
+  });
 }
 
 export async function upsertCloudUserProfile(
@@ -301,14 +329,75 @@ export async function upsertCloudArchiveItem(uid: string, item: ArchiveItem): Pr
         updatedAt: serverTimestamp(),
       });
     } else {
+      const existingData = snap.data() as Record<string, unknown>;
       const { ownerId: _o, id: _i, clientCreatedAt: _c, ...updatable } = payload;
+      // Explicitly delete removed/incompatible snapshot & optional fields in Firestore
+      const deletions: Record<string, ReturnType<typeof deleteField>> = {};
+      for (const optKey of OPTIONAL_ARCHIVE_KEYS) {
+        if (!(optKey in updatable) && optKey in existingData) {
+          deletions[optKey] = deleteField();
+        }
+      }
       await updateDoc(ref, {
         ...updatable,
+        ...deletions,
         updatedAt: serverTimestamp(),
       });
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function upsertCloudRevision(uid: string, revision: ArchiveRevision): Promise<void> {
+  const itemId = sanitizeDocId(revision.itemId);
+  const revId = sanitizeDocId(revision.revisionId);
+  const path = `users/${uid}/archive/${itemId}/revisions/${revId}`;
+  const safeVersion = Math.min(100000, Math.max(1, Math.round(Number(revision.version) || 1)));
+  const safeExamples = (Array.isArray(revision.examples) ? revision.examples : [])
+    .slice(0, 20)
+    .map((ex) =>
+      stripUndefined({
+        korean: clampStr(ex.korean, 600),
+        vietnamese: clampStr(ex.vietnamese, 600),
+        ...(ex.romanization ? { romanization: clampStr(ex.romanization, 600) } : {}),
+        ...(ex.english ? { english: clampStr(ex.english, 600) } : {}),
+        ...(ex.level ? { level: clampStr(ex.level, 40) } : {}),
+        ...(ex.note ? { note: clampStr(ex.note, 400) } : {}),
+      })
+    );
+  try {
+    await setDoc(
+      doc(db, 'users', uid, 'archive', itemId, 'revisions', revId),
+      stripUndefined({
+        ownerId: uid,
+        revisionId: revId,
+        itemId,
+        version: safeVersion,
+        category: revision.category,
+        title: clampStr(revision.title, 300),
+        korean: clampStr(revision.korean, 1000),
+        dictionaryForm: clampStr(revision.dictionaryForm, 1000),
+        canonicalKey: clampStr(revision.canonicalKey, 300),
+        meaningVi: clampStr(revision.meaningVi, 1000),
+        ...(revision.meaningEn ? { meaningEn: clampStr(revision.meaningEn, 1000) } : {}),
+        ...(revision.pronunciation ? { pronunciation: clampStr(revision.pronunciation, 1000) } : {}),
+        explanationVi: clampStr(revision.explanationVi, 4000),
+        examples: safeExamples,
+        analyzedAt: Number(revision.analyzedAt) || Date.now(),
+        source: revision.source,
+        sourceHash: clampStr(revision.sourceHash, 128),
+        reason: clampStr(revision.reason, 300),
+        ...(revision.changeNote ? { changeNote: clampStr(revision.changeNote, 500) } : {}),
+        ...(revision.wordSnapshot ? { wordSnapshot: revision.wordSnapshot } : {}),
+        ...(revision.grammarSnapshot ? { grammarSnapshot: revision.grammarSnapshot } : {}),
+        ...(revision.sentenceSnapshot ? { sentenceSnapshot: revision.sentenceSnapshot } : {}),
+        ...(revision.comparisonSnapshot ? { comparisonSnapshot: revision.comparisonSnapshot } : {}),
+        createdAt: serverTimestamp(),
+      })
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
   }
 }
 
@@ -319,6 +408,31 @@ export async function batchUpsertCloudArchiveItems(
   if (items.length === 0) return 0;
   const colPath = `users/${uid}/archive`;
   try {
+    // Load existing docs once when batching larger syncs so updates preserve immutable createdAt
+    // and remove deleted optional/snapshot fields via deleteField().
+    const existingMap = new Map<string, Record<string, unknown>>();
+    if (items.length > 8) {
+      const q = query(
+        collection(db, 'users', uid, 'archive'),
+        where('ownerId', '==', uid),
+        limit(MAX_ARCHIVE_QUERY)
+      );
+      const snap = await getDocs(q);
+      for (const d of snap.docs) {
+        existingMap.set(d.id, d.data() as Record<string, unknown>);
+      }
+    } else {
+      await Promise.all(
+        items.map(async (item) => {
+          const { id } = toArchivePayload(item, uid);
+          const snap = await getDoc(doc(db, 'users', uid, 'archive', id));
+          if (snap.exists()) {
+            existingMap.set(id, snap.data() as Record<string, unknown>);
+          }
+        })
+      );
+    }
+
     const chunkSize = 40;
     let count = 0;
     for (let i = 0; i < items.length; i += chunkSize) {
@@ -327,11 +441,27 @@ export async function batchUpsertCloudArchiveItems(
       for (const item of chunk) {
         const { id, payload } = toArchivePayload(item, uid);
         const ref = doc(db, 'users', uid, 'archive', id);
-        batch.set(ref, {
-          ...payload,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
+        const existingData = existingMap.get(id);
+        if (!existingData) {
+          batch.set(ref, {
+            ...payload,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          const { ownerId: _o, id: _i, clientCreatedAt: _c, ...updatable } = payload;
+          const deletions: Record<string, ReturnType<typeof deleteField>> = {};
+          for (const optKey of OPTIONAL_ARCHIVE_KEYS) {
+            if (!(optKey in updatable) && optKey in existingData) {
+              deletions[optKey] = deleteField();
+            }
+          }
+          batch.update(ref, {
+            ...updatable,
+            ...deletions,
+            updatedAt: serverTimestamp(),
+          });
+        }
         count += 1;
       }
       await batch.commit();

@@ -1,7 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { AlertCircle, BookmarkCheck, PlusCircle, RefreshCw, X } from 'lucide-react';
 import { ArchiveCategory, ArchiveItem, SaveModalDraft } from '../types/hangul';
-import { buildCanonicalKey, findArchiveDuplicate } from '../utils/archiveMatch';
+import {
+  buildCanonicalKey,
+  findArchiveDuplicate,
+  sanitizeSnapshotsForCategory,
+} from '../utils/archiveMatch';
 import { createInitialSRS } from '../utils/srs';
 
 interface SaveKnowledgeModalProps {
@@ -47,6 +51,7 @@ export function SaveKnowledgeModal({
   const [notes, setNotes] = useState('');
   const [importance, setImportance] = useState<1 | 2 | 3>(2);
   const [saveAsHomonym, setSaveAsHomonym] = useState(false);
+  const [examplePolicy, setExamplePolicy] = useState<'merge' | 'replace'>('merge');
   const [submitting, setSubmitting] = useState(false);
 
   const dupStatus = useMemo(
@@ -56,9 +61,10 @@ export function SaveKnowledgeModal({
         dictionaryForm: draft.dictionaryForm || draft.korean,
         korean: draft.korean,
         meaningVi,
+        senseId: saveAsHomonym ? undefined : draft.senseId,
         examples: draft.examples,
       }),
-    [archive, category, draft.dictionaryForm, draft.korean, draft.examples, meaningVi]
+    [archive, category, draft.dictionaryForm, draft.korean, draft.examples, draft.senseId, meaningVi, saveAsHomonym]
   );
 
   const handleConfirmSave = async (e: React.FormEvent) => {
@@ -68,10 +74,16 @@ export function SaveKnowledgeModal({
     try {
       const now = Date.now();
       const baseCanonical = buildCanonicalKey(category, draft.dictionaryForm || draft.korean);
+      const cleanSnapshots = sanitizeSnapshotsForCategory(category, {
+        wordSnapshot: draft.wordSnapshot,
+        grammarSnapshot: draft.grammarSnapshot,
+        sentenceSnapshot: draft.sentenceSnapshot,
+        comparisonSnapshot: draft.comparisonSnapshot,
+      });
       const item: ArchiveItem = {
         id: `arch-${now}-${Math.random().toString(36).slice(2, 7)}`,
-        canonicalKey: saveAsHomonym ? `${baseCanonical}#sense-${now}` : baseCanonical,
-        senseId: saveAsHomonym ? `sense-${now}` : undefined,
+        canonicalKey: baseCanonical,
+        senseId: saveAsHomonym ? `sense-${now}` : draft.senseId,
         category,
         title: title.trim(),
         korean: draft.korean,
@@ -91,10 +103,8 @@ export function SaveKnowledgeModal({
         importance,
         notes: notes.trim(),
         examples: draft.examples,
-        wordSnapshot: draft.wordSnapshot,
-        grammarSnapshot: draft.grammarSnapshot,
-        sentenceSnapshot: draft.sentenceSnapshot,
-        comparisonSnapshot: draft.comparisonSnapshot,
+        ...cleanSnapshots,
+        currentVersion: 1,
         srs: createInitialSRS(now, true),
         createdAt: now,
         updatedAt: now,
@@ -121,7 +131,17 @@ export function SaveKnowledgeModal({
     if (dupStatus.state !== 'exact' || !onUpdateExistingSnapshot) return;
     setSubmitting(true);
     try {
-      await onUpdateExistingSnapshot(dupStatus.existing.id, draft, notes.trim());
+      await onUpdateExistingSnapshot(
+        dupStatus.existing.id,
+        {
+          ...draft,
+          title: title.trim() || draft.title,
+          meaningVi: meaningVi.trim() || draft.meaningVi,
+          category,
+          examplePolicy,
+        },
+        notes.trim()
+      );
       onClose();
     } finally {
       setSubmitting(false);
@@ -173,8 +193,33 @@ export function SaveKnowledgeModal({
               Đã có trong Lưu trữ: {dupStatus.existing.korean}
             </div>
             <p className="mt-1 text-[#4E3629] dark:text-[#E8D4C2]">
-              Nghĩa đã lưu: <strong>{dupStatus.existing.meaningVi.replace(/\.+$/, '')}</strong>. Bạn có thể cập nhật đè bản phân tích chi tiết mới vào mục này (vẫn giữ nguyên tiến độ ôn tập, thư mục và ghi chú cũ) hoặc chỉ thêm ví dụ mới.
+              Nghĩa đã lưu: <strong>{dupStatus.existing.meaningVi.replace(/\.+$/, '')}</strong>. Bạn có thể cập nhật đè bản phân tích chi tiết mới vào mục này (giữ nguyên tiến độ ôn tập, thư mục và ghi chú cũ) hoặc chỉ thêm ví dụ mới.
             </p>
+            {onUpdateExistingSnapshot && (
+              <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] font-bold text-[#4E3629] dark:text-[#E8D4C2]">
+                <span>Ví dụ khi cập nhật:</span>
+                <label className="inline-flex items-center gap-1">
+                  <input
+                    type="radio"
+                    name="examplePolicy"
+                    checked={examplePolicy === 'merge'}
+                    onChange={() => setExamplePolicy('merge')}
+                    className="accent-[#DD5A28]"
+                  />
+                  Gộp thêm ví dụ mới
+                </label>
+                <label className="inline-flex items-center gap-1">
+                  <input
+                    type="radio"
+                    name="examplePolicy"
+                    checked={examplePolicy === 'replace'}
+                    onChange={() => setExamplePolicy('replace')}
+                    className="accent-[#DD5A28]"
+                  />
+                  Thay bằng ví dụ mới
+                </label>
+              </div>
+            )}
             <div className="mt-3 flex flex-wrap items-center gap-2">
               {onUpdateExistingSnapshot && (
                 <button

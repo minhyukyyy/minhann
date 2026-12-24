@@ -871,7 +871,7 @@ export function buildSeedArchiveItems(now: number = Date.now()): ArchiveItem[] {
     },
     {
       id: 'arch-seed-comparison',
-      canonicalKey: buildCanonicalKey('comparison', '은/는 và 이/가'),
+      canonicalKey: buildCanonicalKey('comparison', '은/는 vs 이/가'),
       category: 'comparison',
       title: '은/는 và 이/가',
       korean: '은/는 vs 이/가',

@@ -1,6 +1,6 @@
-import { Bookmark, BookmarkCheck, Play, RefreshCw, Volume2 } from 'lucide-react';
+import { Bookmark, BookmarkCheck, History, Play, RefreshCw, Volume2 } from 'lucide-react';
 import { AnalysisResult, ArchiveItem, SaveModalDraft } from '../types/hangul';
-import { findArchiveDuplicate } from '../utils/archiveMatch';
+import { lookupArchiveKnowledge } from '../utils/archiveMatch';
 import { speakKorean } from '../utils/tts';
 
 interface GrammarAnalyzerViewProps {
@@ -10,6 +10,7 @@ interface GrammarAnalyzerViewProps {
   onOpenExistingArchive: (item: ArchiveItem) => void;
   onPracticeGrammar?: (item: ArchiveItem) => void;
   onReanalyzeDeep?: (text: string) => void;
+  onViewHistory?: (item: ArchiveItem) => void;
 }
 
 export function GrammarAnalyzerView({
@@ -19,15 +20,15 @@ export function GrammarAnalyzerView({
   onOpenExistingArchive,
   onPracticeGrammar,
   onReanalyzeDeep,
+  onViewHistory,
 }: GrammarAnalyzerViewProps) {
   const g = result.grammarDetail!;
-  const dup = findArchiveDuplicate(archive, {
+  const knowledge = lookupArchiveKnowledge(archive, {
     category: 'grammar',
-    dictionaryForm: g.pattern,
-    korean: g.pattern,
+    form: g.canonicalPattern || g.pattern,
     meaningVi: g.meaningVi,
-    examples: g.examples,
   });
+  const savedItem = knowledge.item;
 
   const handleSave = () => {
     onRequestSave({
@@ -59,6 +60,21 @@ export function GrammarAnalyzerView({
               <span>{g.name}</span>
               <span aria-hidden="true"> · </span>
               <span className="tabular-nums font-semibold">TOPIK {g.topikLevel}</span>
+              {knowledge.status === 'saved_deep' && (
+                <span className="ml-2 rounded-full bg-[#B2D0B5]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#315236] dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]">
+                  Đã lưu (Sâu)
+                </span>
+              )}
+              {knowledge.status === 'saved_basic' && (
+                <span className="ml-2 rounded-full bg-[#FFDB7B]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#734A08] dark:bg-[#EAAF3E]/25 dark:text-[#FFE099]">
+                  Đã lưu (Cơ bản)
+                </span>
+              )}
+              {knowledge.status === 'new' && (
+                <span className="ml-2 rounded-full bg-[#C8E4E8]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#2D4F5C] dark:bg-[#6C909E]/25 dark:text-[#C8E4E8]">
+                  Mới
+                </span>
+              )}
             </div>
 
             <h2 className="font-korean mt-2.5 text-3xl font-bold text-[#4E3629] dark:text-[#FDF3E7]">
@@ -81,11 +97,29 @@ export function GrammarAnalyzerView({
                 className="inline-flex items-center gap-1.5 rounded-full border border-[#ADCCD1]/80 bg-[#C8E4E8]/40 px-3.5 py-2 text-xs font-bold text-[#2D4F5C] hover:bg-[#C8E4E8]/75 whitespace-nowrap dark:border-[#6C909E]/55 dark:bg-[#6C909E]/20 dark:text-[#C8E4E8]"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                Phân tích sâu lại
+                Phân tích lại
               </button>
             )}
-            {dup.state === 'exact' ? (
+            {savedItem && onViewHistory && (
+              <button
+                type="button"
+                onClick={() => onViewHistory(savedItem)}
+                title={`Xem lịch sử phiên bản (v${savedItem.currentVersion || 1})`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#EBD8C3] bg-[#FFFDF9] px-3 py-2 text-xs font-bold text-[#6B4F3E] hover:bg-[#F9E5CC]/60 whitespace-nowrap dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2]"
+              >
+                <History className="h-3.5 w-3.5" />
+                v{savedItem.currentVersion || 1}
+              </button>
+            )}
+            {savedItem ? (
               <>
+                <button
+                  type="button"
+                  onClick={() => onOpenExistingArchive(savedItem)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#EBD8C3] bg-[#FFFBF5] px-3.5 py-2 text-xs font-bold text-[#5C412E] hover:bg-[#F9E5CC]/70 whitespace-nowrap dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2]"
+                >
+                  Xem kiến thức đã lưu
+                </button>
                 <button
                   type="button"
                   onClick={handleSave}
@@ -93,12 +127,12 @@ export function GrammarAnalyzerView({
                   className="inline-flex items-center gap-1.5 rounded-full border border-[#9FAF64]/55 bg-[#B2D0B5]/45 px-4 py-2 text-xs font-extrabold text-[#315236] hover:bg-[#B2D0B5]/70 whitespace-nowrap dark:border-[#B2D0B5]/50 dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]"
                 >
                   <BookmarkCheck className="h-3.5 w-3.5" />
-                  Đã lưu · Cập nhật
+                  Cập nhật kiến thức đã lưu
                 </button>
                 {onPracticeGrammar && (
                   <button
                     type="button"
-                    onClick={() => onPracticeGrammar(dup.existing)}
+                    onClick={() => onPracticeGrammar(savedItem)}
                     className="inline-flex items-center gap-1.5 rounded-full bg-[#DD5A28] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#C74B1C] whitespace-nowrap dark:bg-[#FFB76D] dark:text-[#2E1E14]"
                   >
                     <Play className="h-3.5 w-3.5" />

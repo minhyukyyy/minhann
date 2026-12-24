@@ -162,13 +162,14 @@ export function ParseTreeViewer({
       explanationVi: activeMorpheme.explanationVi,
       topikLevel: activeMorpheme.topikLevel || 1,
       topic: activeMorpheme.posLabelVi,
-      examples: matchedGrammar?.examples?.length
-        ? matchedGrammar.examples
-        : matchedWord?.examples?.length
-          ? matchedWord.examples
-          : [{ korean: sentenceOriginal, vietnamese: sentenceTranslationVi }],
-      wordSnapshot: matchedWord ?? undefined,
-      grammarSnapshot: matchedGrammar ?? undefined,
+      examples:
+        category === 'grammar' && matchedGrammar?.examples?.length
+          ? matchedGrammar.examples
+          : category === 'vocabulary' && matchedWord?.examples?.length
+            ? matchedWord.examples
+            : [{ korean: sentenceOriginal, vietnamese: sentenceTranslationVi }],
+      wordSnapshot: category === 'vocabulary' ? (matchedWord ?? undefined) : undefined,
+      grammarSnapshot: category === 'grammar' ? (matchedGrammar ?? undefined) : undefined,
     });
   };
 
