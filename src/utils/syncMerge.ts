@@ -13,7 +13,7 @@ export interface MergeResult {
  * - Matches records strictly by ID.
  * - NEVER deletes a local-only record just because cloud lacks it.
  * - Respects tombstones so offline deletions are propagated cleanly.
- * - Prefers higher currentVersion, then newer updatedAt on conflict.
+ * - Prefers newer updatedAt (and pending local writes on ties) on conflict.
  */
 export function mergeLocalAndCloudArchive(
   localItems: ArchiveItem[],
@@ -71,9 +71,6 @@ export function mergeLocalAndCloudArchive(
     }
 
     if (local && cloud) {
-      const localVer = local.currentVersion ?? 1;
-      const cloudVer = cloud.currentVersion ?? 1;
-
       if (local.updatedAt !== cloud.updatedAt && Math.abs(local.updatedAt - cloud.updatedAt) > 1000) {
         if (pendingUpsertIds.has(id) && local.updatedAt < cloud.updatedAt) {
           conflicts.push({
@@ -84,13 +81,10 @@ export function mergeLocalAndCloudArchive(
         }
       }
 
-      if (localVer > cloudVer || (localVer === cloudVer && local.updatedAt > cloud.updatedAt)) {
+      if (local.updatedAt > cloud.updatedAt) {
         merged.push(local);
         toPushToCloud.push(local);
-      } else if (
-        cloudVer > localVer ||
-        (cloudVer === localVer && cloud.updatedAt > local.updatedAt)
-      ) {
+      } else if (cloud.updatedAt > local.updatedAt) {
         merged.push(cloud);
       } else if (pendingUpsertIds.has(id)) {
         merged.push(local);

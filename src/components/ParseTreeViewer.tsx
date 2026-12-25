@@ -1,13 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bookmark,
-  BookmarkCheck,
-  BookOpenText,
-  FileText,
-  Paperclip,
+  ChevronDown,
+  ChevronRight,
+  GitBranch,
   RotateCcw,
-  Volume2,
-  X,
+  Table2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -19,14 +16,7 @@ import {
   SyntaxNode,
   WordAnalysisItem,
 } from '../types/hangul';
-import { findArchiveDuplicate } from '../utils/archiveMatch';
-import {
-  computeSentenceTreeLayout,
-  getShortMeaning,
-  isGrammaticalPos,
-  MORPHEME_TOP_Y,
-} from '../utils/treeLayout';
-import { hasSpecialPronunciation, speakKorean } from '../utils/tts';
+import { getColorClasses, getSyntaxSpec } from '../utils/colorSystem';
 
 interface ParseTreeViewerProps {
   morphemes: Morpheme[];
@@ -45,588 +35,485 @@ interface ParseTreeViewerProps {
   onOpenExistingArchive: (item: ArchiveItem) => void;
 }
 
-type DetailTab = 'definition' | 'examples' | 'related';
+type ViewMode = 'tree' | 'table';
+
+interface TreeBranchNodeProps {
+  node: SyntaxNode;
+  depth: number;
+  isRoot?: boolean;
+  isFirst?: boolean;
+  isLast?: boolean;
+  siblingCount?: number;
+  morphemeById: Map<string, Morpheme>;
+  selectedNodeId: string | null;
+  selectedMorphemeId: string | null;
+  collapsedIds: Set<string>;
+  onToggleCollapse: (nodeId: string) => void;
+  onNodeClick: (node: SyntaxNode) => void;
+}
+
+function getShortNodeMeaning(text: string): string {
+  const clean = (text || '').trim();
+  if (!clean) return '';
+  return clean;
+}
+
+function TreeBranchNode({
+  node,
+  depth,
+  isRoot = false,
+  isFirst = true,
+  isLast = true,
+  siblingCount = 1,
+  morphemeById,
+  selectedNodeId,
+  selectedMorphemeId,
+  collapsedIds,
+  onToggleCollapse,
+  onNodeClick,
+}: TreeBranchNodeProps) {
+  const spec = getSyntaxSpec(node.role);
+  const children = node.children ?? [];
+  const hasChildren = children.length > 0;
+  const isCollapsed = collapsedIds.has(node.id);
+
+  const isSelected =
+    selectedNodeId === node.id ||
+    Boolean(selectedMorphemeId && !hasChildren && node.morphemeIds.includes(selectedMorphemeId));
+
+  const isHighlightedAncestor =
+    !isSelected &&
+    Boolean(selectedMorphemeId && hasChildren && node.morphemeIds.includes(selectedMorphemeId));
+
+  // If a leaf references a single morpheme, keep the display label compact and accurate
+  const linkedMorpheme =
+    !hasChildren && node.morphemeIds.length === 1
+      ? morphemeById.get(node.morphemeIds[0])
+      : undefined;
+
+  const displayKorean = node.koreanText || linkedMorpheme?.text || '';
+  const displayMeaning = getShortNodeMeaning(node.meaningVi || linkedMorpheme?.meaningVi || '');
+  const shortHeader = `${spec.shortCode} · ${node.labelVi}`;
+
+  return (
+    <div
+      className={`relative flex flex-col items-center ${isRoot ? '' : 'px-1.5 pt-6'}`}
+    >
+      {/* Top orthogonal connector lines connecting this child to the parent's horizontal bus */}
+      {!isRoot && (
+        <>
+          {siblingCount > 1 && !isFirst && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 left-0 right-1/2 h-[1.5px] bg-[#D8C1A8] dark:bg-[#6E5647]"
+            />
+          )}
+          {siblingCount > 1 && !isLast && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-0 left-1/2 right-0 h-[1.5px] bg-[#D8C1A8] dark:bg-[#6E5647]"
+            />
+          )}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 left-1/2 h-6 w-[1.5px] -translate-x-1/2 bg-[#D8C1A8] dark:bg-[#6E5647]"
+          />
+        </>
+      )}
+
+      {/* Node Card */}
+      <div className="relative flex flex-col items-center">
+        <button
+          type="button"
+          onClick={() => onNodeClick(node)}
+          aria-pressed={isSelected}
+          title={`${shortHeader}\n${displayKorean}${displayMeaning ? `\n${displayMeaning}` : ''}`}
+          className={`group relative flex flex-col items-center justify-center rounded-2xl border px-3.5 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DD5A28] ${
+            isRoot
+              ? 'min-w-[260px] max-w-[600px] px-8 py-4'
+              : depth === 1
+                ? 'min-w-[122px] max-w-[205px] py-2.5'
+                : 'min-w-[98px] px-3.5 py-2.5'
+          } ${getColorClasses(spec)} ${
+            isSelected
+              ? 'ring-2 ring-[#DD5A28] ring-offset-2 ring-offset-[#FFFDF9] shadow-md dark:ring-[#FFB76D] dark:ring-offset-[#2E231D]'
+              : isHighlightedAncestor
+                ? 'ring-1 ring-[#DD5A28]/55 shadow-sm dark:ring-[#FFB76D]/55'
+                : 'hover:brightness-[0.97] hover:shadow-xs dark:hover:brightness-110'
+          }`}
+        >
+          <span
+            className={`block max-w-full truncate font-sans font-bold tracking-tight opacity-85 ${
+              isRoot ? 'text-[12px]' : 'text-[11px] whitespace-nowrap'
+            }`}
+          >
+            {shortHeader}
+          </span>
+          <span
+            className={`font-korean mt-1 block font-bold leading-snug text-[#3A271D] dark:text-[#FDF3E7] ${
+              isRoot
+                ? 'whitespace-normal text-[18px] sm:text-[20px]'
+                : depth === 1
+                  ? 'whitespace-nowrap text-[16px]'
+                  : 'whitespace-nowrap text-[15px]'
+            }`}
+          >
+            {displayKorean}
+          </span>
+          {displayMeaning && (
+            <span
+              className={`mt-1 block max-w-full leading-snug opacity-80 ${
+                isRoot
+                  ? 'text-[12.5px]'
+                  : hasChildren
+                    ? 'line-clamp-1 text-[11.5px]'
+                    : 'whitespace-nowrap text-[11.5px]'
+              }`}
+            >
+              {displayMeaning}
+            </span>
+          )}
+          {hasChildren && <span className="h-1.5" aria-hidden="true" />}
+        </button>
+
+        {/* Bottom circular expand/collapse toggle */}
+        {hasChildren && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleCollapse(node.id);
+            }}
+            aria-label={isCollapsed ? `Mở rộng ${node.labelVi}` : `Thu gọn ${node.labelVi}`}
+            aria-expanded={!isCollapsed}
+            className="absolute -bottom-3 left-1/2 z-10 flex h-6 w-6 -translate-x-1/2 items-center justify-center rounded-full border border-[#D8C1A8] bg-[#FFFDF9] text-[#8C6B59] shadow-[0_1px_4px_rgba(78,54,41,0.12)] transition-colors hover:bg-[#FEE8DD] hover:text-[#B84A24] dark:border-[#6E5647] dark:bg-[#2E231D] dark:text-[#D8BFA9] dark:hover:bg-[#3A2C24]"
+          >
+            {isCollapsed ? (
+              <ChevronRight className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
+          </button>
+        )}
+      </div>
+
+      {/* Vertical stem + children row */}
+      {hasChildren && !isCollapsed && (
+        <div className="flex flex-col items-center">
+          <div
+            aria-hidden="true"
+            className="h-9 w-[1.5px] bg-[#D8C1A8] dark:bg-[#6E5647]"
+          />
+          <div className="flex items-start justify-center">
+            {children.map((child, idx) => (
+              <TreeBranchNode
+                key={child.id}
+                node={child}
+                depth={depth + 1}
+                isFirst={idx === 0}
+                isLast={idx === children.length - 1}
+                siblingCount={children.length}
+                morphemeById={morphemeById}
+                selectedNodeId={selectedNodeId}
+                selectedMorphemeId={selectedMorphemeId}
+                collapsedIds={collapsedIds}
+                onToggleCollapse={onToggleCollapse}
+                onNodeClick={onNodeClick}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface FlatTreeRow {
+  node: SyntaxNode;
+  depth: number;
+}
+
+function flattenSyntaxTree(node: SyntaxNode, depth = 0): FlatTreeRow[] {
+  const rows: FlatTreeRow[] = [{ node, depth }];
+  if (node.children) {
+    for (const child of node.children) {
+      rows.push(...flattenSyntaxTree(child, depth + 1));
+    }
+  }
+  return rows;
+}
 
 export function ParseTreeViewer({
   morphemes,
   root,
-  vocabularyList,
-  grammarList,
-  sentenceOriginal,
-  sentenceTranslationVi,
-  archive,
   selectedNodeId,
   selectedMorphemeId,
   onSelectNode,
   onSelectMorpheme,
-  onClearSelection,
-  onRequestSave,
-  onOpenExistingArchive,
 }: ParseTreeViewerProps) {
+  const [viewMode, setViewMode] = useState<ViewMode>('tree');
   const [zoom, setZoom] = useState<number>(1);
-  const [detailTab, setDetailTab] = useState<DetailTab>('definition');
+  const [fitZoom, setFitZoom] = useState<number>(1);
+  const [hasManualZoom, setHasManualZoom] = useState<boolean>(false);
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
 
-  const layout = useMemo(
-    () => computeSentenceTreeLayout(morphemes, root),
-    [morphemes, root]
-  );
+  const containerRef = useRef<HTMLDivElement>(null);
+  const treeContentRef = useRef<HTMLDivElement>(null);
 
-  // Highlighted morphemes based on selected node or morpheme
-  const highlightedMorphemeIds = useMemo(() => {
-    const set = new Set<string>();
-    if (selectedMorphemeId) set.add(selectedMorphemeId);
-    if (selectedNodeId) {
-      const search = (node: SyntaxNode) => {
-        if (node.id === selectedNodeId) {
-          node.morphemeIds.forEach((id) => set.add(id));
-        }
-        node.children?.forEach(search);
-      };
-      search(root);
+  const morphemeById = useMemo(() => {
+    const map = new Map<string, Morpheme>();
+    for (const m of morphemes) map.set(m.id, m);
+    return map;
+  }, [morphemes]);
+
+  const flatRows = useMemo(() => flattenSyntaxTree(root), [root]);
+
+  // Reset collapse and re-fit when switching to a new sentence
+  useEffect(() => {
+    setCollapsedIds(new Set());
+    setHasManualZoom(false);
+  }, [root.id, root.koreanText]);
+
+  const computeFitZoom = useCallback(() => {
+    const container = containerRef.current;
+    const inner = treeContentRef.current;
+    if (!container || !inner) return;
+    const availW = container.clientWidth - 32;
+    const naturalW = inner.scrollWidth;
+    if (availW <= 0 || naturalW <= 0) return;
+    const rawFit = Math.min(1, Math.max(0.45, availW / naturalW));
+    const rounded = Math.max(0.45, Math.min(1, Math.floor(rawFit * 20) / 20));
+    setFitZoom(rounded);
+    if (!hasManualZoom) {
+      setZoom(rounded);
     }
-    return set;
-  }, [selectedMorphemeId, selectedNodeId, root]);
+  }, [hasManualZoom]);
 
-  const activeMorpheme = useMemo(
-    () => (selectedMorphemeId ? morphemes.find((m) => m.id === selectedMorphemeId) ?? null : null),
-    [morphemes, selectedMorphemeId]
-  );
-
-  const activeNode = useMemo<SyntaxNode | null>(() => {
-    if (!selectedNodeId) return null;
-    const find = (node: SyntaxNode): SyntaxNode | null => {
-      if (node.id === selectedNodeId) return node;
-      if (node.children) {
-        for (const ch of node.children) {
-          const hit = find(ch);
-          if (hit) return hit;
-        }
-      }
-      return null;
+  useEffect(() => {
+    if (viewMode !== 'tree') return;
+    const raf = requestAnimationFrame(computeFitZoom);
+    const onResize = () => computeFitZoom();
+    window.addEventListener('resize', onResize);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', onResize);
     };
-    return find(root);
-  }, [root, selectedNodeId]);
+  }, [viewMode, computeFitZoom, root.id, collapsedIds]);
 
-  // Match related vocabulary or grammar entry for richer tabbed detail card
-  const matchedWord = useMemo(() => {
-    if (!activeMorpheme) return null;
-    const base = activeMorpheme.baseForm || activeMorpheme.text;
-    return (
-      vocabularyList.find(
-        (w) =>
-          w.dictionaryForm === base ||
-          w.word === activeMorpheme.surfaceWord ||
-          w.word.includes(activeMorpheme.text)
-      ) ?? null
-    );
-  }, [activeMorpheme, vocabularyList]);
-
-  const matchedGrammar = useMemo(() => {
-    if (!activeMorpheme) return null;
-    const base = activeMorpheme.baseForm || activeMorpheme.text;
-    return (
-      grammarList.find(
-        (g) =>
-          g.pattern === base ||
-          g.pattern.includes(activeMorpheme.text) ||
-          base.includes(g.pattern.replace(/[-+()]/g, ''))
-      ) ?? null
-    );
-  }, [activeMorpheme, grammarList]);
-
-  const isGrammarMorpheme = Boolean(activeMorpheme && isGrammaticalPos(activeMorpheme.pos));
-
-  const morphemeDup = useMemo(() => {
-    if (!activeMorpheme) return { state: 'none' as const };
-    return findArchiveDuplicate(archive, {
-      category: isGrammarMorpheme ? 'grammar' : 'vocabulary',
-      dictionaryForm: activeMorpheme.baseForm || activeMorpheme.text,
-      korean: activeMorpheme.baseForm || activeMorpheme.text,
-      meaningVi: activeMorpheme.meaningVi,
-      examples: [{ korean: sentenceOriginal, vietnamese: sentenceTranslationVi }],
-    });
-  }, [activeMorpheme, archive, isGrammarMorpheme, sentenceOriginal, sentenceTranslationVi]);
-
-  const handleSaveActiveMorpheme = () => {
-    if (!activeMorpheme) return;
-    const category = isGrammarMorpheme ? 'grammar' : 'vocabulary';
-    onRequestSave({
-      category,
-      title: activeMorpheme.baseForm || activeMorpheme.text,
-      korean: activeMorpheme.baseForm || activeMorpheme.text,
-      dictionaryForm: activeMorpheme.baseForm || activeMorpheme.text,
-      canonicalKey: activeMorpheme.baseForm || activeMorpheme.text,
-      meaningVi: activeMorpheme.meaningVi,
-      meaningEn: activeMorpheme.meaningEn,
-      pronunciation: activeMorpheme.pronunciation,
-      explanationVi: activeMorpheme.explanationVi,
-      topikLevel: activeMorpheme.topikLevel || 1,
-      topic: activeMorpheme.posLabelVi,
-      examples:
-        category === 'grammar' && matchedGrammar?.examples?.length
-          ? matchedGrammar.examples
-          : category === 'vocabulary' && matchedWord?.examples?.length
-            ? matchedWord.examples
-            : [{ korean: sentenceOriginal, vietnamese: sentenceTranslationVi }],
-      wordSnapshot: category === 'vocabulary' ? (matchedWord ?? undefined) : undefined,
-      grammarSnapshot: category === 'grammar' ? (matchedGrammar ?? undefined) : undefined,
+  const handleToggleCollapse = (nodeId: string) => {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(nodeId)) {
+        next.delete(nodeId);
+      } else {
+        next.add(nodeId);
+      }
+      return next;
     });
   };
 
-  const hasSelection = Boolean(activeMorpheme || activeNode);
+  const handleNodeClick = (node: SyntaxNode) => {
+    const isLeaf = !node.children || node.children.length === 0;
+    if (isLeaf && node.morphemeIds.length === 1) {
+      const hit = morphemeById.get(node.morphemeIds[0]);
+      if (hit) {
+        onSelectMorpheme(hit);
+        return;
+      }
+    }
+    onSelectNode(node);
+  };
 
   return (
     <div className="overflow-hidden rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] shadow-[0_8px_28px_-12px_rgba(170,105,91,0.16)] dark:border-[#523E33] dark:bg-[#2E231D]">
-      {/* Clean top toolbar with zoom only (Tree View only) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-[#EBD8C3] px-5 py-3 dark:border-[#523E33]">
-        <div>
-          <h3 className="text-sm font-extrabold text-[#4E3629] dark:text-[#FDF3E7]">
-            Sơ đồ phân tích cấu trúc câu
+      {/* Header matching the warm pastel Tree/Table toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-dashed border-[#EBD8C3] px-5 py-4 sm:px-6 dark:border-[#523E33]">
+        <div className="min-w-0">
+          <h3 className="text-base font-extrabold text-[#4E3629] sm:text-lg dark:text-[#FDF3E7]">
+            Cây cấu trúc cú pháp (Syntax Parse Tree)
           </h3>
-          <p className="text-xs font-medium text-[#735343] dark:text-[#D8BFA9]">
-            Nhấn vào từng hình vị hoặc nhãn cụm bên dưới để xem định nghĩa, ví dụ và liên quan.
+          <p className="mt-0.5 text-xs font-medium text-[#735343] sm:text-sm dark:text-[#D8BFA9]">
+            Nhấn vào từng nút để tô sáng hình vị tương ứng và xem chức năng cú pháp.
           </p>
         </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.max(0.65, Number((z - 0.1).toFixed(2))))}
-            aria-label="Thu nhỏ sơ đồ"
-            className="flex h-7 w-7 items-center justify-center rounded-full border border-[#EBD8C3] bg-[#FFFFFF] text-[#735343] hover:bg-[#FEE8DD]/70 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#D8BFA9] dark:hover:bg-[#523E33]"
+
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {/* Segmented Tree / Table Toggle */}
+          <div
+            role="tablist"
+            aria-label="Chế độ hiển thị cây cú pháp"
+            className="inline-flex items-center rounded-full border border-[#EBD8C3] bg-[#F9E5CC]/55 p-1 dark:border-[#523E33] dark:bg-[#241A15]"
           >
-            <ZoomOut className="h-3.5 w-3.5" />
-          </button>
-          <span className="w-10 text-center font-mono text-[11px] font-bold tabular-nums text-[#735343] dark:text-[#D8BFA9]">
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.min(1.3, Number((z + 0.1).toFixed(2))))}
-            aria-label="Phóng to sơ đồ"
-            className="flex h-7 w-7 items-center justify-center rounded-full border border-[#EBD8C3] bg-[#FFFFFF] text-[#735343] hover:bg-[#FEE8DD]/70 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#D8BFA9] dark:hover:bg-[#523E33]"
-          >
-            <ZoomIn className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setZoom(1)}
-            aria-label="Đặt lại tỷ lệ sơ đồ"
-            className="flex h-7 w-7 items-center justify-center rounded-full border border-[#EBD8C3] bg-[#FFFFFF] text-[#735343] hover:bg-[#FEE8DD]/70 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#D8BFA9] dark:hover:bg-[#523E33]"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'tree'}
+              onClick={() => setViewMode('tree')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold transition-all whitespace-nowrap ${
+                viewMode === 'tree'
+                  ? 'bg-[#FFFFFF] text-[#B84A24] shadow-[0_2px_8px_-2px_rgba(170,105,91,0.2)] dark:bg-[#523E33] dark:text-[#FFB76D]'
+                  : 'text-[#6B4F3E] hover:text-[#4E3629] dark:text-[#D8BFA9] dark:hover:text-[#FDF3E7]'
+              }`}
+            >
+              <GitBranch className="h-3.5 w-3.5" />
+              Tree View
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'table'}
+              onClick={() => setViewMode('table')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-extrabold transition-all whitespace-nowrap ${
+                viewMode === 'table'
+                  ? 'bg-[#FFFFFF] text-[#B84A24] shadow-[0_2px_8px_-2px_rgba(170,105,91,0.2)] dark:bg-[#523E33] dark:text-[#FFB76D]'
+                  : 'text-[#6B4F3E] hover:text-[#4E3629] dark:text-[#D8BFA9] dark:hover:text-[#FDF3E7]'
+              }`}
+            >
+              <Table2 className="h-3.5 w-3.5" />
+              Table View
+            </button>
+          </div>
+
+          {/* Zoom Controls (shown in Tree View) */}
+          {viewMode === 'tree' && (
+            <>
+              <span aria-hidden="true" className="hidden h-6 w-px bg-[#EBD8C3] sm:inline-block dark:bg-[#523E33]" />
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHasManualZoom(true);
+                    setZoom((z) => Math.max(0.4, Number((z - 0.1).toFixed(2))));
+                  }}
+                  aria-label="Thu nhỏ sơ đồ"
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[#EBD8C3] bg-[#FFFFFF] text-[#6B4F3E] transition-colors hover:bg-[#FEE8DD]/70 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#D8BFA9] dark:hover:bg-[#523E33]"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+                <span className="w-10 text-center font-mono text-xs font-bold tabular-nums text-[#5C412E] dark:text-[#E8D4C2]">
+                  {Math.round(zoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHasManualZoom(true);
+                    setZoom((z) => Math.min(1.3, Number((z + 0.1).toFixed(2))));
+                  }}
+                  aria-label="Phóng to sơ đồ"
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[#EBD8C3] bg-[#FFFFFF] text-[#6B4F3E] transition-colors hover:bg-[#FEE8DD]/70 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#D8BFA9] dark:hover:bg-[#523E33]"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHasManualZoom(false);
+                    setZoom(fitZoom);
+                  }}
+                  aria-label="Đặt lại tỷ lệ sơ đồ"
+                  title="Tự động vừa khung"
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[#EBD8C3] bg-[#FFFFFF] text-[#6B4F3E] transition-colors hover:bg-[#FEE8DD]/70 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#D8BFA9] dark:hover:bg-[#523E33]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Scrollable Curved Bottom-Up Tree Canvas */}
-      <div className="tree-scroll overflow-x-auto px-4 pt-5 pb-4 text-center">
+      {/* Tree View Canvas */}
+      {viewMode === 'tree' && (
         <div
-          className="relative mx-auto inline-block text-left align-top transition-all duration-150"
-          style={{ width: layout.width, height: layout.height, zoom }}
+          ref={containerRef}
+          className="tree-scroll overflow-x-auto px-4 py-7 text-center sm:px-6 sm:py-8"
         >
-          {/* SVG Layer: curved bracket connectors & circular merge nodes */}
-          <svg
-            width={layout.width}
-            height={layout.height}
-            viewBox={`0 0 ${layout.width} ${layout.height}`}
-            className="pointer-events-none absolute inset-0"
-            aria-hidden="true"
+          <div
+            ref={treeContentRef}
+            className="mx-auto inline-block text-left align-top"
+            style={{ zoom }}
           >
-            {layout.connectors.map((c) => (
-              <path
-                key={c.id}
-                d={c.path}
-                fill="none"
-                stroke={c.stroke}
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                opacity="0.85"
-              />
-            ))}
-            {layout.phraseBoxes.map((b) => (
-              <g key={`dot-${b.node.id}`}>
-                {b.dotVariant === 'orange_minus' ? (
-                  <>
-                    <circle cx={b.cx} cy={b.dotY} r="7.5" fill="#F97940" />
-                    <line
-                      x1={b.cx - 3.5}
-                      y1={b.dotY}
-                      x2={b.cx + 3.5}
-                      y2={b.dotY}
-                      stroke="#FFFFFF"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                    />
-                  </>
-                ) : (
-                  <>
-                    <circle cx={b.cx} cy={b.dotY} r="7.5" fill="#2E9E93" />
-                    <circle cx={b.cx} cy={b.dotY} r="2.8" fill="#FFFFFF" />
-                  </>
-                )}
-              </g>
-            ))}
-          </svg>
+            <TreeBranchNode
+              node={root}
+              depth={0}
+              isRoot
+              morphemeById={morphemeById}
+              selectedNodeId={selectedNodeId}
+              selectedMorphemeId={selectedMorphemeId}
+              collapsedIds={collapsedIds}
+              onToggleCollapse={handleToggleCollapse}
+              onNodeClick={handleNodeClick}
+            />
+          </div>
+        </div>
+      )}
 
-          {/* Top Row: Surface Words with crisp underline rule */}
-          {layout.surfaceSpans.map((span) => (
-            <div
-              key={`surf-${span.surfaceIndex}-${span.surfaceWord}`}
-              className="absolute top-1 flex flex-col items-center"
-              style={{ left: span.x1, width: span.x2 - span.x1 }}
-            >
-              <span className="font-korean text-[18px] font-medium tracking-tight text-[#3E968D] whitespace-nowrap dark:text-[#77C9C5]">
-                {span.surfaceWord}
-              </span>
-              <div className="mt-1.5 h-[1.5px] w-full rounded-full bg-[#C9C1B9] dark:bg-[#5E4A3E]" />
-            </div>
-          ))}
-
-          {/* Second Row: Interactive Morpheme Columns */}
-          {layout.columns.map((col) => {
-            const m = col.morpheme;
-            const isSelected = highlightedMorphemeIds.has(m.id);
-            const isGram = isGrammaticalPos(m.pos);
-            const shortMeaning = getShortMeaning(m.meaningVi);
-            const isSaved = archive.some((item) => {
-              const normBase = (m.baseForm || m.text).replace(/\s+/g, '').toLowerCase();
-              const normDict = item.dictionaryForm.replace(/\s+/g, '').toLowerCase();
-              const normKo = item.korean.replace(/\s+/g, '').toLowerCase();
-              return normDict === normBase || normKo === normBase;
-            });
-
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  onSelectMorpheme(m);
-                  setDetailTab('definition');
-                }}
-                aria-pressed={selectedMorphemeId === m.id}
-                title={`${m.text} (${m.posLabelVi}) — ${m.meaningVi}`}
-                className={`group absolute flex flex-col items-center rounded-2xl px-1 py-1 text-center transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97940] ${
-                  isSelected
-                    ? 'bg-[#FFF0E6]/90 ring-1 ring-[#F97940]/45 dark:bg-[#4B3124]/80 dark:ring-[#FFB76D]/50'
-                    : 'hover:bg-[#F9E5CC]/40 dark:hover:bg-[#3A2C24]/70'
-                }`}
-                style={{
-                  left: col.x,
-                  top: MORPHEME_TOP_Y - 6,
-                  width: col.width,
-                  height: 118,
-                }}
-              >
-                <div className="relative flex items-center justify-center">
-                  <span
-                    className={`font-korean text-[22px] font-bold leading-tight transition-colors ${
-                      selectedMorphemeId === m.id
-                        ? 'text-[#F97940] dark:text-[#FFB76D]'
-                        : 'text-[#2D241E] group-hover:text-[#B84A24] dark:text-[#FDF3E7] dark:group-hover:text-[#FFB76D]'
+      {/* Table View */}
+      {viewMode === 'table' && (
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-[#EBD8C3] bg-[#F9E5CC]/40 text-xs font-extrabold text-[#5C412E] dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2]">
+                <th className="px-5 py-3">Vai trò cú pháp</th>
+                <th className="px-4 py-3">Tiếng Hàn</th>
+                <th className="px-4 py-3">Nghĩa</th>
+                <th className="px-5 py-3">Chức năng</th>
+              </tr>
+            </thead>
+            <tbody>
+              {flatRows.map(({ node, depth }) => {
+                const spec = getSyntaxSpec(node.role);
+                const hasChildren = Boolean(node.children?.length);
+                const isSelected =
+                  selectedNodeId === node.id ||
+                  Boolean(
+                    selectedMorphemeId &&
+                      !hasChildren &&
+                      node.morphemeIds.includes(selectedMorphemeId)
+                  );
+                return (
+                  <tr
+                    key={node.id}
+                    onClick={() => handleNodeClick(node)}
+                    className={`cursor-pointer border-b border-[#EBD8C3]/65 transition-colors last:border-b-0 dark:border-[#523E33]/80 ${
+                      isSelected
+                        ? 'bg-[#FEE8DD]/65 dark:bg-[#523E33]/65'
+                        : 'hover:bg-[#F9E5CC]/25 dark:hover:bg-[#3A2C24]/55'
                     }`}
                   >
-                    {m.text}
-                  </span>
-                  {isSaved && (
-                    <span
-                      aria-label="Đã lưu"
-                      className="ml-1 inline-block h-2 w-2 rounded-full bg-[#7A8F41] dark:bg-[#B9D672]"
-                    />
-                  )}
-                </div>
-
-                <span
-                  className={`mt-1 line-clamp-2 text-[11.5px] font-bold leading-snug ${
-                    isGram
-                      ? 'text-[#9B35C9] dark:text-[#D8A6FF]'
-                      : 'text-[#EC8722] dark:text-[#FFC178]'
-                  }`}
-                >
-                  {shortMeaning}
-                </span>
-
-                <span
-                  className={`mt-0.5 line-clamp-2 text-[10.5px] leading-tight ${
-                    selectedMorphemeId === m.id
-                      ? 'font-extrabold text-[#4E3629] dark:text-[#FDF3E7]'
-                      : 'font-medium text-[#8C7B70] dark:text-[#BEA694]'
-                  }`}
-                >
-                  {m.posLabelVi}
-                </span>
-              </button>
-            );
-          })}
-
-          {/* Bottom Row(s): Rounded Phrase Pills */}
-          {layout.phraseBoxes.map((b) => {
-            const isNodeSelected = selectedNodeId === b.node.id;
-            return (
-              <button
-                key={`pill-${b.node.id}`}
-                type="button"
-                onClick={() => {
-                  onSelectNode(b.node);
-                  setDetailTab('definition');
-                }}
-                aria-pressed={isNodeSelected}
-                title={`${b.node.labelVi}: ${b.node.koreanText}`}
-                className={`absolute flex items-center justify-center rounded-lg px-2.5 text-[11.5px] font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F97940] ${
-                  isNodeSelected ? 'ring-2 ring-[#F97940] shadow-sm dark:ring-[#FFB76D]' : 'hover:brightness-95'
-                }`}
-                style={{
-                  left: b.x,
-                  top: b.y,
-                  width: b.width,
-                  height: b.height,
-                  backgroundColor: b.pillBgLight,
-                  color: b.pillTextLight,
-                }}
-              >
-                <span className="truncate whitespace-nowrap">{b.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Embedded Mirinae-style Tabbed Detail Panel right under the tree */}
-      {hasSelection && (
-        <div
-          role="region"
-          aria-label="Chi tiết thành phần đã chọn"
-          className="mx-4 mb-5 overflow-hidden rounded-2xl border border-[#E2ECEA] bg-[#FFFFFF] shadow-[0_8px_24px_-12px_rgba(46,158,147,0.18)] sm:mx-6 dark:border-[#523E33] dark:bg-[#261C17]"
-        >
-          <div className="p-4 sm:p-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                {activeMorpheme ? (
-                  <>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-[#6FA3F7] px-2.5 py-0.5 text-[11px] font-extrabold text-white">
-                        Lv. {activeMorpheme.topikLevel || 1}
-                      </span>
-                      <span className="font-korean text-xl font-extrabold text-[#2D241E] dark:text-[#FDF3E7]">
-                        {activeMorpheme.baseForm || activeMorpheme.text}
-                      </span>
-                      <span
-                        className={`text-sm font-bold ${
-                          isGrammarMorpheme
-                            ? 'text-[#9B35C9] dark:text-[#D8A6FF]'
-                            : 'text-[#EC8722] dark:text-[#FFC178]'
-                        }`}
+                    <td className="px-5 py-2.5">
+                      <div
+                        className="flex items-center gap-1.5"
+                        style={{ paddingLeft: `${depth * 18}px` }}
                       >
-                        {activeMorpheme.meaningVi}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => speakKorean(activeMorpheme.baseForm || activeMorpheme.text, 'normal')}
-                        aria-label={`Nghe phát âm ${activeMorpheme.baseForm || activeMorpheme.text}`}
-                        className="rounded-full bg-[#F9E5CC]/60 p-1.5 text-[#5C412E] hover:bg-[#FEE8DD] hover:text-[#B84A24] dark:bg-[#3A2C24] dark:text-[#E8D4C2]"
-                      >
-                        <Volume2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                    <p className="mt-1.5 text-xs font-medium text-[#735343] dark:text-[#D8BFA9]">
-                      {activeMorpheme.posLabelVi} • {activeMorpheme.functionVi}
-                    </p>
-                  </>
-                ) : activeNode ? (
-                  <>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full bg-[#2E9E93] px-2.5 py-0.5 text-[11px] font-extrabold text-white">
-                        {activeNode.labelVi}
-                      </span>
-                      <span className="font-korean text-lg font-extrabold text-[#2D241E] dark:text-[#FDF3E7]">
-                        {activeNode.koreanText}
-                      </span>
-                    </div>
-                    <p className="mt-1.5 text-xs font-medium text-[#735343] dark:text-[#D8BFA9]">
-                      {activeNode.meaningVi}
-                    </p>
-                  </>
-                ) : null}
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                {activeMorpheme &&
-                  (morphemeDup.state === 'exact' ? (
-                    <button
-                      type="button"
-                      onClick={() => onOpenExistingArchive(morphemeDup.existing)}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-[#9FAF64]/65 bg-[#B2D0B5]/35 px-3.5 py-1.5 text-xs font-bold text-[#315236] hover:bg-[#B2D0B5]/60 dark:border-[#B2D0B5]/50 dark:bg-[#9FAF64]/25 dark:text-[#D4E69E]"
-                    >
-                      <BookmarkCheck className="h-3.5 w-3.5" />
-                      Đã có trong Lưu trữ
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleSaveActiveMorpheme}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-[#6FA3F7] bg-white px-3.5 py-1.5 text-xs font-bold text-[#2563EB] transition-colors hover:bg-[#EEF4FF] dark:border-[#7AB0FF] dark:bg-[#2E231D] dark:text-[#9FC6FF] dark:hover:bg-[#3A2C24]"
-                    >
-                      <Bookmark className="h-3.5 w-3.5" />
-                      Thêm vào Luyện tập
-                    </button>
-                  ))}
-                <button
-                  type="button"
-                  onClick={onClearSelection}
-                  aria-label="Đóng bảng chi tiết"
-                  className="rounded-full p-1 text-[#A83B28] hover:bg-[#FFCCCC]/45 dark:text-[#FFB3A8] dark:hover:bg-[#4A2926]"
-                >
-                  <X className="h-4 w-4 stroke-[2.5]" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Embedded Tabs matching screenshot */}
-          <div className="flex items-center gap-1 overflow-x-auto border-t border-[#E8F0EE] bg-[#F6FAFA] px-4 dark:border-[#433329] dark:bg-[#2E231D]">
-            {(
-              [
-                { id: 'definition', label: 'Định nghĩa', icon: FileText },
-                { id: 'examples', label: 'Các ví dụ', icon: BookOpenText },
-                { id: 'related', label: 'Những khám phá liên quan', icon: Paperclip },
-              ] as const
-            ).map((t) => {
-              const Icon = t.icon;
-              const isAct = detailTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setDetailTab(t.id)}
-                  className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-xs font-bold whitespace-nowrap transition-colors ${
-                    isAct
-                      ? 'border-[#2E9E93] text-[#248077] dark:border-[#77C9C5] dark:text-[#77C9C5]'
-                      : 'border-transparent text-[#6B5A50] hover:text-[#2D241E] dark:text-[#C9B09A] dark:hover:text-[#FDF3E7]'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {t.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="p-4 text-xs leading-relaxed text-[#5C412E] sm:p-5 dark:text-[#E8D4C2]">
-            {detailTab === 'definition' && (
-              <div className="space-y-2.5">
-                {activeMorpheme ? (
-                  <>
-                    <p>{activeMorpheme.explanationVi}</p>
-                    {!isGrammarMorpheme &&
-                      hasSpecialPronunciation(
-                        activeMorpheme.baseForm || activeMorpheme.text,
-                        activeMorpheme.pronunciation
-                      ) && (
-                        <p className="font-korean rounded-xl bg-[#C8E4E8]/35 px-3 py-2 text-[#315462] dark:bg-[#6C909E]/20 dark:text-[#C8E4E8]">
-                          <strong>Hướng dẫn phát âm:</strong> [{activeMorpheme.pronunciation}]
-                        </p>
-                      )}
-                    {activeMorpheme.isContracted && activeMorpheme.contractionNote && (
-                      <p className="rounded-xl bg-[#FFDB7B]/30 px-3 py-2 text-[#734A08] dark:bg-[#EAAF3E]/18 dark:text-[#FFE099]">
-                        <strong>Lưu ý co rút hình thái:</strong> {activeMorpheme.contractionNote}
-                      </p>
-                    )}
-                    {matchedGrammar?.attachmentRulesVi && (
-                      <p>
-                        <strong>Quy tắc kết hợp:</strong> {matchedGrammar.attachmentRulesVi}
-                      </p>
-                    )}
-                  </>
-                ) : activeNode ? (
-                  <p>{activeNode.functionVi}</p>
-                ) : null}
-              </div>
-            )}
-
-            {detailTab === 'examples' && (
-              <div className="space-y-2">
-                {(() => {
-                  const exList = matchedGrammar?.examples?.length
-                    ? matchedGrammar.examples
-                    : matchedWord?.examples?.length
-                      ? matchedWord.examples
-                      : [{ korean: sentenceOriginal, vietnamese: sentenceTranslationVi }];
-                  return exList.map((ex, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-start justify-between gap-2 rounded-xl bg-[#F9E5CC]/40 p-3 dark:bg-[#3A2C24]"
-                    >
-                      <div>
-                        <p className="font-korean font-bold text-[#4E3629] dark:text-[#FDF3E7]">
-                          {ex.korean}
-                        </p>
-                        <p className="mt-0.5 text-[#735343] dark:text-[#D8BFA9]">{ex.vietnamese}</p>
+                        {depth > 0 && (
+                          <span aria-hidden="true" className="text-xs text-[#C7B09B] dark:text-[#7A6252]">
+                            └
+                          </span>
+                        )}
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-bold whitespace-nowrap ${getColorClasses(
+                            spec
+                          )}`}
+                        >
+                          {spec.shortCode} · {node.labelVi}
+                        </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => speakKorean(ex.korean, 'normal')}
-                        aria-label={`Nghe ví dụ ${idx + 1}`}
-                        className="rounded-full p-1 text-[#8C6B59] hover:bg-[#FEE8DD] hover:text-[#B84A24] dark:text-[#D8BFA9]"
-                      >
-                        <Volume2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ));
-                })()}
-              </div>
-            )}
-
-            {detailTab === 'related' && (
-              <div className="space-y-2">
-                {matchedGrammar?.similarGrammar && matchedGrammar.similarGrammar.length > 0 ? (
-                  matchedGrammar.similarGrammar.map((sim, idx) => (
-                    <div key={idx} className="rounded-xl bg-[#F9E5CC]/35 p-3 dark:bg-[#3A2C24]">
-                      <div className="font-korean font-bold text-[#4E3629] dark:text-[#FDF3E7]">
-                        {sim.pattern} — <span className="font-sans font-semibold">{sim.meaningVi}</span>
-                      </div>
-                      <p className="mt-0.5 text-[#735343] dark:text-[#D8BFA9]">{sim.differenceVi}</p>
-                    </div>
-                  ))
-                ) : matchedWord ? (
-                  <div className="space-y-1.5">
-                    {matchedWord.wordFormation && (
-                      <p>
-                        <strong>Cấu tạo từ:</strong> <span className="font-korean">{matchedWord.wordFormation}</span>
-                      </p>
-                    )}
-                    {matchedWord.hanjaOrigin && (
-                      <p>
-                        <strong>Nguồn gốc Hanja:</strong> <span className="font-korean">{matchedWord.hanjaOrigin}</span>
-                      </p>
-                    )}
-                    {matchedWord.collocations && matchedWord.collocations.length > 0 && (
-                      <p>
-                        <strong>Cụm từ đi cùng:</strong>{' '}
-                        <span className="font-korean">{matchedWord.collocations.join(' · ')}</span>
-                      </p>
-                    )}
-                    {matchedWord.synonyms && matchedWord.synonyms.length > 0 && (
-                      <p>
-                        <strong>Đồng nghĩa:</strong>{' '}
-                        <span className="font-korean">{matchedWord.synonyms.join(' · ')}</span>
-                      </p>
-                    )}
-                    {!matchedWord.wordFormation &&
-                      !matchedWord.hanjaOrigin &&
-                      !(matchedWord.collocations?.length) &&
-                      !(matchedWord.synonyms?.length) && (
-                        <p className="text-[#8C6B59] dark:text-[#C9B09A]">
-                          Chưa có thông tin mở rộng thêm cho thành phần này.
-                        </p>
-                      )}
-                  </div>
-                ) : (
-                  <p className="text-[#8C6B59] dark:text-[#C9B09A]">
-                    Thành phần gốc trong câu: <strong className="font-korean">{activeMorpheme?.surfaceWord || activeNode?.koreanText}</strong>. Hãy nhấn <strong>Phân tích</strong> riêng từ này nếu bạn muốn xem bảng chia động từ và từ đồng nghĩa chuyên sâu hơn.
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
+                    </td>
+                    <td className="font-korean px-4 py-2.5 font-bold text-[#4E3629] dark:text-[#FDF3E7]">
+                      {node.koreanText}
+                    </td>
+                    <td className="px-4 py-2.5 text-xs font-semibold text-[#5C412E] dark:text-[#E8D4C2]">
+                      {node.meaningVi}
+                    </td>
+                    <td className="px-5 py-2.5 text-xs text-[#735343] dark:text-[#D8BFA9]">
+                      {node.functionVi}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
     </div>

@@ -1,8 +1,9 @@
-import { Bookmark, BookmarkCheck, History, RefreshCw, Volume2 } from 'lucide-react';
+import { Bookmark, BookmarkCheck, RefreshCw, Volume2 } from 'lucide-react';
 import { AnalysisResult, ArchiveItem, SaveModalDraft } from '../types/hangul';
 import { lookupArchiveKnowledge } from '../utils/archiveMatch';
 import { getColorClasses, getPosSpec } from '../utils/colorSystem';
 import { hasSpecialPronunciation, speakKorean } from '../utils/tts';
+import { KnowledgeStatusBadge } from './KnowledgeStatusBadge';
 
 interface WordAnalyzerViewProps {
   result: AnalysisResult;
@@ -10,7 +11,6 @@ interface WordAnalyzerViewProps {
   onRequestSave: (draft: SaveModalDraft) => void;
   onOpenExistingArchive: (item: ArchiveItem) => void;
   onReanalyzeDeep?: (text: string) => void;
-  onViewHistory?: (item: ArchiveItem) => void;
 }
 
 export function WordAnalyzerView({
@@ -19,7 +19,6 @@ export function WordAnalyzerView({
   onRequestSave,
   onOpenExistingArchive,
   onReanalyzeDeep,
-  onViewHistory,
 }: WordAnalyzerViewProps) {
   const w = result.wordDetail!;
   const posSpec = getPosSpec(w.pos);
@@ -80,21 +79,7 @@ export function WordAnalyzerView({
                   <span>{w.topic}</span>
                 </>
               )}
-              {knowledge.status === 'saved_deep' && (
-                <span className="rounded-full bg-[#B2D0B5]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#315236] dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]">
-                  Đã lưu (Sâu)
-                </span>
-              )}
-              {knowledge.status === 'saved_basic' && (
-                <span className="rounded-full bg-[#FFDB7B]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#734A08] dark:bg-[#EAAF3E]/25 dark:text-[#FFE099]">
-                  Đã lưu (Cơ bản)
-                </span>
-              )}
-              {knowledge.status === 'new' && (
-                <span className="rounded-full bg-[#C8E4E8]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#2D4F5C] dark:bg-[#6C909E]/25 dark:text-[#C8E4E8]">
-                  Mới
-                </span>
-              )}
+              <KnowledgeStatusBadge status={knowledge.status} />
             </div>
 
             <h2 className="font-korean mt-3 text-4xl font-bold text-[#4E3629] dark:text-[#FDF3E7]">
@@ -145,17 +130,6 @@ export function WordAnalyzerView({
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 Phân tích lại
-              </button>
-            )}
-            {savedItem && onViewHistory && (
-              <button
-                type="button"
-                onClick={() => onViewHistory(savedItem)}
-                title={`Xem lịch sử phiên bản (v${savedItem.currentVersion || 1})`}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#EBD8C3] bg-[#FFFDF9] px-3 py-2 text-xs font-bold text-[#6B4F3E] hover:bg-[#F9E5CC]/60 whitespace-nowrap dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2]"
-              >
-                <History className="h-3.5 w-3.5" />
-                v{savedItem.currentVersion || 1}
               </button>
             )}
             {savedItem ? (

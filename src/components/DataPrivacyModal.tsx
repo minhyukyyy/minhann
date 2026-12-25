@@ -1,12 +1,27 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Cloud, Download, LogIn, LogOut, ShieldAlert, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
-import { ArchiveAuditReport, ArchiveItem } from '../types/hangul';
+import {
+  AlertTriangle,
+  Cloud,
+  Download,
+  LogIn,
+  LogOut,
+  RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { ArchiveAuditReport, ArchiveItem, BackupPayload } from '../types/hangul';
 import { auditArchiveIntegrity } from '../utils/archiveMatch';
 import {
   clearAllPersonalData,
   exportBackupPayload,
+  getPreReplaceBackupSummary,
   importBackupPayload,
+  restorePreReplaceBackup,
+  validateBackupPayload,
 } from '../utils/archiveDb';
 
 interface DataPrivacyModalProps {
@@ -40,6 +55,27 @@ export function DataPrivacyModal({
   const [confirmClear, setConfirmClear] = useState(false);
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [auditReport, setAuditReport] = useState<ArchiveAuditReport | null>(null);
+  const [pendingReplace, setPendingReplace] = useState<{
+    payload: BackupPayload;
+    validArchiveCount: number;
+    validHistoryCount: number;
+    skippedInvalidItems: number;
+    fileName: string;
+  } | null>(null);
+  const [preReplaceBackup, setPreReplaceBackup] = useState<{
+    createdAt: number;
+    archiveCount: number;
+    historyCount: number;
+  } | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+
+  const refreshSafetyBackup = () => {
+    void getPreReplaceBackupSummary().then(setPreReplaceBackup);
+  };
+
+  useEffect(() => {
+    refreshSafetyBackup();
+  }, []);
 
   const handleRunAudit = () => {
     setAuditReport(auditArchiveIntegrity(archive));
@@ -53,16 +89,43 @@ export function DataPrivacyModal({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `minhann-backup-v2-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `minhann-backup-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
       setStatusMsg(
-        `Đã xuất ${payload.archive.length} mục, ${payload.revisions?.length ?? 0} phiên bản và ${payload.history.length} lượt ôn ra tệp JSON.`
+        `Đã xuất ${payload.archive.length} mục và ${payload.history.length} lượt ôn ra tệp JSON.`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể xuất dữ liệu.');
+    }
+  };
+
+  const applyImport = async (payload: BackupPayload, mode: 'merge' | 'replace') => {
+    setIsBusy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const res = await importBackupPayload(payload, mode);
+      onArchiveReplaced(res.archive);
+      setPendingReplace(null);
+      if (res.createdSafetyBackup) {
+        refreshSafetyBackup();
+      }
+      if (mode === 'merge') {
+        setStatusMsg(
+          `Đã gộp an toàn: +${res.importedCount} mới, ${res.updatedCount} cập nhật, ${res.skippedCount} bỏ qua, +${res.historyCount} lượt ôn.`
+        );
+      } else {
+        setStatusMsg(
+          `Đã thay thế Kho bằng ${res.importedCount} mục (+${res.historyCount} lượt ôn mới, giữ nguyên lịch sử ôn). Đã tự động lưu bản dự phòng an toàn.`
+        );
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể nhập tệp sao lưu.');
+    } finally {
+      setIsBusy(false);
     }
   };
 
@@ -71,18 +134,45 @@ export function DataPrivacyModal({
     if (!file) return;
     setErrorMsg(null);
     setStatusMsg(null);
+    setPendingReplace(null);
     try {
       const text = await file.text();
-      const payload = JSON.parse(text);
-      const res = await importBackupPayload(payload, importMode);
-      onArchiveReplaced(res.archive);
-      setStatusMsg(
-        `Đã nhập ${res.importedCount} mục, ${res.revisionCount} phiên bản và ${res.historyCount} lượt ôn (${importMode === 'merge' ? 'gộp an toàn' : 'thay thế'}).`
-      );
+      const parsed: unknown = JSON.parse(text);
+      const checked = validateBackupPayload(parsed);
+      if (!checked.valid || !checked.payload) {
+        setErrorMsg(checked.error || 'Tệp sao lưu không hợp lệ.');
+      } else if (importMode === 'replace') {
+        setPendingReplace({
+          payload: checked.payload,
+          validArchiveCount: checked.validArchiveCount,
+          validHistoryCount: checked.validHistoryCount,
+          skippedInvalidItems: checked.skippedInvalidItems,
+          fileName: file.name,
+        });
+      } else {
+        await applyImport(checked.payload, 'merge');
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Tệp sao lưu không hợp lệ.');
+      setErrorMsg(err instanceof Error ? err.message : 'Tệp sao lưu không phải JSON hợp lệ.');
     }
     e.target.value = '';
+  };
+
+  const handleRestoreSafetyBackup = async () => {
+    setIsBusy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const restored = await restorePreReplaceBackup();
+      onArchiveReplaced(restored);
+      setStatusMsg(
+        `Đã khôi phục bản dự phòng trước khi thay thế (${restored.length} mục).`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể khôi phục bản dự phòng.');
+    } finally {
+      setIsBusy(false);
+    }
   };
 
   const handleClearAll = async () => {
@@ -90,6 +180,8 @@ export function DataPrivacyModal({
     try {
       await clearAllPersonalData();
       onArchiveReplaced([]);
+      setPreReplaceBackup(null);
+      setPendingReplace(null);
       setConfirmClear(false);
       setStatusMsg('Đã xóa toàn bộ dữ liệu cá nhân trên trình duyệt này.');
     } catch (err) {
@@ -232,7 +324,10 @@ export function DataPrivacyModal({
                 type="radio"
                 name="importMode"
                 checked={importMode === 'merge'}
-                onChange={() => setImportMode('merge')}
+                onChange={() => {
+                  setImportMode('merge');
+                  setPendingReplace(null);
+                }}
                 className="accent-[#DD5A28]"
               />
               Gộp an toàn
@@ -242,7 +337,10 @@ export function DataPrivacyModal({
                 type="radio"
                 name="importMode"
                 checked={importMode === 'replace'}
-                onChange={() => setImportMode('replace')}
+                onChange={() => {
+                  setImportMode('replace');
+                  setPendingReplace(null);
+                }}
                 className="accent-[#DD5A28]"
               />
               Thay thế toàn bộ
@@ -258,8 +356,9 @@ export function DataPrivacyModal({
           />
           <button
             type="button"
+            disabled={isBusy}
             onClick={() => fileRef.current?.click()}
-            className="flex w-full items-center justify-between rounded-2xl border border-[#EBD8C3] bg-[#FFFBF5] px-4 py-3 text-left text-sm font-bold text-[#4E3629] transition-colors hover:bg-[#F9E5CC]/55 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#FDF3E7] dark:hover:bg-[#523E33]"
+            className="flex w-full items-center justify-between rounded-2xl border border-[#EBD8C3] bg-[#FFFBF5] px-4 py-3 text-left text-sm font-bold text-[#4E3629] transition-colors hover:bg-[#F9E5CC]/55 disabled:opacity-60 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#FDF3E7] dark:hover:bg-[#523E33]"
           >
             <span className="inline-flex items-center gap-2.5">
               <Upload className="h-4 w-4 text-[#B84A24] dark:text-[#FFB76D]" />
@@ -269,6 +368,64 @@ export function DataPrivacyModal({
               {importMode === 'merge' ? 'Gộp' : 'Thay thế'}
             </span>
           </button>
+
+          {pendingReplace && (
+            <div className="rounded-2xl border border-[#EAAF3E]/70 bg-[#FFDB7B]/30 p-3.5 text-xs space-y-2 dark:border-[#FFDB7B]/45 dark:bg-[#EAAF3E]/15">
+              <div className="flex items-start gap-2 font-extrabold text-[#5C3A06] dark:text-[#FFE099]">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>
+                  Cảnh báo: Bạn sắp thay thế {archiveCount} mục hiện có bằng{' '}
+                  {pendingReplace.validArchiveCount} mục từ “{pendingReplace.fileName}”.
+                </span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-[#6B4F3E] dark:text-[#E8D4C2]">
+                Hệ thống sẽ <strong>tự động tạo bản dự phòng an toàn</strong> trước khi thay thế và luôn giữ nguyên lịch sử ôn tập
+                {pendingReplace.validHistoryCount > 0
+                  ? ` (kèm gộp thêm ${pendingReplace.validHistoryCount} lượt ôn từ tệp)`
+                  : ''}
+                {pendingReplace.skippedInvalidItems > 0
+                  ? `. Đã bỏ qua ${pendingReplace.skippedInvalidItems} mục không hợp lệ.`
+                  : '.'}
+              </p>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => setPendingReplace(null)}
+                  className="rounded-full border border-[#EBD8C3] bg-[#FFFDF9] px-3.5 py-1.5 font-bold text-[#5C412E] hover:bg-[#F9E5CC]/60 dark:border-[#523E33] dark:bg-[#2E231D] dark:text-[#E8D4C2]"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void applyImport(pendingReplace.payload, 'replace')}
+                  className="rounded-full bg-[#B84A24] px-3.5 py-1.5 font-extrabold text-white hover:bg-[#993B1B] disabled:opacity-60 dark:bg-[#FFB76D] dark:text-[#2E1E14]"
+                >
+                  {isBusy ? 'Đang thay thế...' : 'Xác nhận thay thế'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {preReplaceBackup && (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => void handleRestoreSafetyBackup()}
+              className="flex w-full items-center justify-between rounded-2xl border border-[#9FAF64]/55 bg-[#B2D0B5]/25 px-4 py-3 text-left text-xs font-bold text-[#315236] transition-colors hover:bg-[#B2D0B5]/45 disabled:opacity-60 dark:border-[#B2D0B5]/40 dark:bg-[#9FAF64]/15 dark:text-[#D4E69E]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <RotateCcw className="h-4 w-4 shrink-0" />
+                <span>
+                  Khôi phục bản dự phòng trước khi thay thế ({preReplaceBackup.archiveCount} mục)
+                </span>
+              </span>
+              <span className="shrink-0 text-[11px] font-semibold opacity-80">
+                {new Date(preReplaceBackup.createdAt).toLocaleDateString('vi-VN')}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"

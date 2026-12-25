@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { BookmarkCheck, Layers, Sparkles } from 'lucide-react';
+import { Layers, Sparkles } from 'lucide-react';
 import {
   AnalysisResult,
   ArchiveItem,
@@ -7,9 +7,10 @@ import {
   SaveModalDraft,
   WordAnalysisItem,
 } from '../types/hangul';
-import { findArchiveDuplicate } from '../utils/archiveMatch';
+import { findArchiveDuplicate, lookupArchiveKnowledge } from '../utils/archiveMatch';
 import { WordAnalyzerView } from './WordAnalyzerView';
 import { GrammarAnalyzerView } from './GrammarAnalyzerView';
+import { KnowledgeStatusBadge } from './KnowledgeStatusBadge';
 
 interface MultiItemAnalyzerViewProps {
   result: AnalysisResult;
@@ -209,13 +210,11 @@ export function MultiItemAnalyzerView({
                 {words.map((w) => {
                   const key = `word:${w.id}`;
                   const active = selectedKey === key;
-                  const saved =
-                    findArchiveDuplicate(archive, {
-                      category: 'vocabulary',
-                      dictionaryForm: w.dictionaryForm,
-                      korean: w.word,
-                      meaningVi: w.meaningInContextVi || w.meaningVi,
-                    }).state === 'exact';
+                  const knowledge = lookupArchiveKnowledge(archive, {
+                    category: 'vocabulary',
+                    form: w.dictionaryForm || w.word,
+                    meaningVi: w.meaningInContextVi || w.meaningVi,
+                  });
                   return (
                     <button
                       key={key}
@@ -231,12 +230,7 @@ export function MultiItemAnalyzerView({
                       <span className="max-w-[140px] truncate text-[11px] font-medium opacity-80">
                         {w.meaningInContextVi || w.meaningVi}
                       </span>
-                      {saved && (
-                        <BookmarkCheck
-                          className="h-3.5 w-3.5 shrink-0 text-[#5F7334] dark:text-[#B9D672]"
-                          aria-label="Đã lưu"
-                        />
-                      )}
+                      <KnowledgeStatusBadge status={knowledge.status} iconOnly />
                     </button>
                   );
                 })}
@@ -253,13 +247,11 @@ export function MultiItemAnalyzerView({
                 {grammars.map((g) => {
                   const key = `grammar:${g.id}`;
                   const active = selectedKey === key;
-                  const saved =
-                    findArchiveDuplicate(archive, {
-                      category: 'grammar',
-                      dictionaryForm: g.pattern,
-                      korean: g.pattern,
-                      meaningVi: g.meaningVi,
-                    }).state === 'exact';
+                  const knowledge = lookupArchiveKnowledge(archive, {
+                    category: 'grammar',
+                    form: g.canonicalPattern || g.pattern,
+                    meaningVi: g.meaningVi,
+                  });
                   return (
                     <button
                       key={key}
@@ -275,12 +267,7 @@ export function MultiItemAnalyzerView({
                       <span className="max-w-[140px] truncate text-[11px] font-medium opacity-80">
                         {g.meaningVi}
                       </span>
-                      {saved && (
-                        <BookmarkCheck
-                          className="h-3.5 w-3.5 shrink-0 text-[#5F7334] dark:text-[#B9D672]"
-                          aria-label="Đã lưu"
-                        />
-                      )}
+                      <KnowledgeStatusBadge status={knowledge.status} iconOnly />
                     </button>
                   );
                 })}

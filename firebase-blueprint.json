@@ -139,13 +139,6 @@
         "srs": {
           "type": "object"
         },
-        "currentVersion": {
-          "type": "number"
-        },
-        "lastRevisionId": {
-          "type": "string",
-          "maxLength": 128
-        },
         "linkedKnowledgeRefs": {
           "type": "array"
         },
@@ -262,60 +255,6 @@
         "timestamp",
         "createdAt"
       ]
-    },
-    "ArchiveRevision": {
-      "title": "ArchiveRevision",
-      "description": "Immutable snapshot version recorded whenever an ArchiveEntry is created, updated, reanalyzed, or restored.",
-      "type": "object",
-      "properties": {
-        "ownerId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "revisionId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "itemId": {
-          "type": "string",
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "version": { "type": "number" },
-        "source": {
-          "type": "string",
-          "enum": ["ai_structural", "ai_deep", "manual_edit", "restore", "import"]
-        },
-        "reason": { "type": "string", "maxLength": 300 },
-        "changeNote": { "type": "string", "maxLength": 500 },
-        "category": {
-          "type": "string",
-          "enum": ["vocabulary", "grammar", "sentence", "phrase", "comparison"]
-        },
-        "canonicalKey": { "type": "string", "maxLength": 300 },
-        "title": { "type": "string", "maxLength": 300 },
-        "korean": { "type": "string", "maxLength": 1000 },
-        "dictionaryForm": { "type": "string", "maxLength": 1000 },
-        "meaningVi": { "type": "string", "maxLength": 1000 },
-        "meaningEn": { "type": "string", "maxLength": 1000 },
-        "pronunciation": { "type": "string", "maxLength": 1000 },
-        "explanationVi": { "type": "string", "maxLength": 4000 },
-        "examples": { "type": "array" },
-        "wordSnapshot": { "type": "object" },
-        "grammarSnapshot": { "type": "object" },
-        "sentenceSnapshot": { "type": "object" },
-        "comparisonSnapshot": { "type": "object" },
-        "sourceHash": { "type": "string", "maxLength": 128 },
-        "analyzedAt": { "type": "number" },
-        "createdAt": { "type": "string", "format": "date-time" }
-      },
-      "required": [
-        "ownerId", "revisionId", "itemId", "version", "source", "category",
-        "canonicalKey", "title", "korean", "dictionaryForm", "meaningVi",
-        "explanationVi", "examples", "analyzedAt", "sourceHash", "reason", "createdAt"
-      ]
     }
   },
   "firestore": {
@@ -326,10 +265,6 @@
     "/users/{userId}/archive/{itemId}": {
       "schema": { "$ref": "#/entities/ArchiveEntry" },
       "description": "User-owned Korean learning archive entries with SRS state and optional analysis snapshots."
-    },
-    "/users/{userId}/archive/{itemId}/revisions/{revId}": {
-      "schema": { "$ref": "#/entities/ArchiveRevision" },
-      "description": "Immutable revision history records for restoring earlier versions of an archive item."
     },
     "/users/{userId}/history/{attemptId}": {
       "schema": { "$ref": "#/entities/ReviewAttemptRecord" },

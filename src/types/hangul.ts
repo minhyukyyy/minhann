@@ -229,6 +229,17 @@ export interface AnalysisResult {
     translationVi: string;
     romanization: string;
     topikLevel: number;
+    startOffset?: number;
+    endOffset?: number;
+    sentenceResult?: AnalysisResult;
+  }[];
+  clauses?: {
+    id: string;
+    startOffset: number;
+    endOffset: number;
+    original: string;
+    status?: 'ok' | 'failed';
+    error?: string;
   }[];
   wordDetail?: WordAnalysisItem;
   grammarDetail?: GrammarAnalysisItem;
@@ -241,6 +252,14 @@ export interface AnalysisResult {
   promptVersion?: string;
   schemaVersion?: string;
   reusedFromArchive?: boolean;
+  isPartial?: boolean;
+  failedClauses?: {
+    id: string;
+    startOffset: number;
+    endOffset: number;
+    original: string;
+    error: string;
+  }[];
   analyzedAt: number;
 }
 
@@ -285,9 +304,7 @@ export interface ArchiveItem {
   grammarSnapshot?: GrammarAnalysisItem;
   sentenceSnapshot?: AnalysisResult;
   comparisonSnapshot?: ComparisonAnalysis;
-  // Revision tracking & linked knowledge references
-  currentVersion?: number;
-  lastRevisionId?: string;
+  // Linked knowledge references (resolved dynamically from Archive)
   linkedKnowledgeRefs?: {
     canonicalKey: string;
     category: ArchiveCategory;
@@ -299,31 +316,26 @@ export interface ArchiveItem {
   updatedAt: number;
 }
 
-export type RevisionSource = 'ai_structural' | 'ai_deep' | 'manual_edit' | 'restore' | 'import';
+export interface StructuralClause {
+  id: string;
+  startOffset: number;
+  endOffset: number;
+  original: string;
+}
 
-export interface ArchiveRevision {
-  revisionId: string;
-  itemId: string;
-  version: number;
-  category: ArchiveCategory;
-  title: string;
-  korean: string;
-  dictionaryForm: string;
-  canonicalKey: string;
-  meaningVi: string;
-  meaningEn?: string;
-  pronunciation?: string;
-  explanationVi: string;
-  examples: ExampleSentence[];
-  analyzedAt: number;
-  source: RevisionSource;
-  sourceHash: string;
-  reason: string;
-  changeNote?: string;
-  wordSnapshot?: WordAnalysisItem;
-  grammarSnapshot?: GrammarAnalysisItem;
-  sentenceSnapshot?: AnalysisResult;
-  comparisonSnapshot?: ComparisonAnalysis;
+export interface StructuralResult {
+  original: string;
+  clauses: StructuralClause[];
+  morphemes: Morpheme[];
+  parseTree: SyntaxNode;
+  vocabularyRefs: {
+    occurrenceIds: string[];
+    canonicalKey: string;
+  }[];
+  grammarRefs: {
+    occurrenceIds: string[];
+    canonicalPattern: string;
+  }[];
 }
 
 export interface AnalysisCacheEntry {
@@ -435,7 +447,6 @@ export interface BackupPayload {
   exportedAt: number;
   archive: ArchiveItem[];
   history: ReviewAttempt[];
-  revisions?: ArchiveRevision[];
 }
 
 export interface SaveModalDraft {
@@ -457,8 +468,6 @@ export interface SaveModalDraft {
   sentenceSnapshot?: AnalysisResult;
   comparisonSnapshot?: ComparisonAnalysis;
   senseId?: string;
-  examplePolicy?: 'merge' | 'replace';
-  source?: RevisionSource;
   changeNote?: string;
 }
 

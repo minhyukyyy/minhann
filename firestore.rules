@@ -91,7 +91,7 @@ service cloud.firestore {
           'dictionaryForm', 'meaningVi', 'meaningEn', 'romanization', 'pronunciation',
           'explanationVi', 'topikLevel', 'topic', 'folder', 'tags', 'importance',
           'notes', 'examples', 'wordSnapshot', 'grammarSnapshot', 'sentenceSnapshot',
-          'comparisonSnapshot', 'currentVersion', 'lastRevisionId', 'linkedKnowledgeRefs',
+          'comparisonSnapshot', 'linkedKnowledgeRefs',
           'srs', 'clientCreatedAt', 'clientUpdatedAt',
           'createdAt', 'updatedAt'
         ])
@@ -119,53 +119,12 @@ service cloud.firestore {
         && (!('grammarSnapshot' in data) || data.grammarSnapshot == null || data.grammarSnapshot is map)
         && (!('sentenceSnapshot' in data) || data.sentenceSnapshot == null || data.sentenceSnapshot is map)
         && (!('comparisonSnapshot' in data) || data.comparisonSnapshot == null || data.comparisonSnapshot is map)
-        && (!('currentVersion' in data) || data.currentVersion == null || (data.currentVersion is int && data.currentVersion >= 1 && data.currentVersion <= 100000))
-        && isValidOptionalString(data, 'lastRevisionId', 128)
         && (!('linkedKnowledgeRefs' in data) || data.linkedKnowledgeRefs == null || (data.linkedKnowledgeRefs is list && data.linkedKnowledgeRefs.size() <= 100))
         && isValidSrsState(data.srs)
         && data.clientCreatedAt is number
         && data.clientUpdatedAt is number
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
-    }
-
-    function isValidArchiveRevision(data, userId, itemId, revId) {
-      return data.keys().hasAll([
-          'ownerId', 'revisionId', 'itemId', 'version', 'source', 'category',
-          'canonicalKey', 'title', 'korean', 'dictionaryForm', 'meaningVi',
-          'explanationVi', 'examples', 'analyzedAt', 'sourceHash', 'reason', 'createdAt'
-        ])
-        && data.keys().hasOnly([
-          'ownerId', 'revisionId', 'itemId', 'version', 'source', 'reason', 'changeNote',
-          'category', 'canonicalKey', 'title', 'korean', 'dictionaryForm',
-          'meaningVi', 'meaningEn', 'pronunciation', 'explanationVi',
-          'examples', 'wordSnapshot', 'grammarSnapshot', 'sentenceSnapshot',
-          'comparisonSnapshot', 'sourceHash', 'analyzedAt', 'createdAt'
-        ])
-        && data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid
-        && data.revisionId is string && data.revisionId == revId && isValidId(data.revisionId)
-        && data.itemId is string && data.itemId == itemId && isValidId(data.itemId)
-        && data.version is int && data.version >= 1 && data.version <= 100000
-        && data.source in ['ai_structural', 'ai_deep', 'manual_edit', 'restore', 'import']
-        && data.reason is string && data.reason.size() <= 300
-        && isValidOptionalString(data, 'changeNote', 500)
-        && data.category in ['vocabulary', 'grammar', 'sentence', 'phrase', 'comparison']
-        && data.canonicalKey is string && data.canonicalKey.size() <= 300
-        && data.title is string && data.title.size() <= 300
-        && data.korean is string && data.korean.size() <= 1000
-        && data.dictionaryForm is string && data.dictionaryForm.size() <= 1000
-        && data.meaningVi is string && data.meaningVi.size() <= 1000
-        && isValidOptionalString(data, 'meaningEn', 1000)
-        && isValidOptionalString(data, 'pronunciation', 1000)
-        && data.explanationVi is string && data.explanationVi.size() <= 4000
-        && data.examples is list && data.examples.size() <= 20
-        && (!('wordSnapshot' in data) || data.wordSnapshot == null || data.wordSnapshot is map)
-        && (!('grammarSnapshot' in data) || data.grammarSnapshot == null || data.grammarSnapshot is map)
-        && (!('sentenceSnapshot' in data) || data.sentenceSnapshot == null || data.sentenceSnapshot is map)
-        && (!('comparisonSnapshot' in data) || data.comparisonSnapshot == null || data.comparisonSnapshot is map)
-        && data.sourceHash is string && data.sourceHash.size() <= 128
-        && data.analyzedAt is number
-        && data.createdAt is timestamp;
     }
 
     function isValidReviewAttempt(data, userId) {
@@ -238,24 +197,12 @@ service cloud.firestore {
               'pronunciation', 'explanationVi', 'topikLevel', 'topic',
               'folder', 'tags', 'importance', 'notes', 'examples',
               'wordSnapshot', 'grammarSnapshot', 'sentenceSnapshot',
-              'comparisonSnapshot', 'currentVersion', 'lastRevisionId',
-              'linkedKnowledgeRefs', 'srs', 'clientUpdatedAt', 'updatedAt'
+              'comparisonSnapshot', 'linkedKnowledgeRefs',
+              'srs', 'clientUpdatedAt', 'updatedAt',
+              'currentVersion', 'lastRevisionId'
             ])
           );
         allow delete: if isVerifiedOwner(userId) && isValidId(itemId);
-
-        // Immutable knowledge revision history for restoring earlier versions safely
-        match /revisions/{revId} {
-          allow get: if isOwner(userId) && isValidId(itemId) && isValidId(revId);
-          allow list: if isOwner(userId) && isValidId(itemId) && resource.data.ownerId == request.auth.uid;
-          allow create: if isVerifiedOwner(userId)
-            && isValidId(itemId)
-            && isValidId(revId)
-            && isValidArchiveRevision(incoming(), userId, itemId, revId)
-            && incoming().createdAt == request.time;
-          allow update: if false;
-          allow delete: if isVerifiedOwner(userId) && isValidId(itemId) && isValidId(revId);
-        }
       }
 
       // Immutable review attempt records

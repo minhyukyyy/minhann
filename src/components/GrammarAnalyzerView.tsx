@@ -1,7 +1,36 @@
-import { Bookmark, BookmarkCheck, History, Play, RefreshCw, Volume2 } from 'lucide-react';
+import { Bookmark, BookmarkCheck, Play, RefreshCw, Volume2 } from 'lucide-react';
 import { AnalysisResult, ArchiveItem, SaveModalDraft } from '../types/hangul';
 import { lookupArchiveKnowledge } from '../utils/archiveMatch';
 import { speakKorean } from '../utils/tts';
+import { KnowledgeStatusBadge } from './KnowledgeStatusBadge';
+
+function splitExplanationLines(raw: string): string[] {
+  return raw
+    .split(/\r?\n+/)
+    .flatMap((line) =>
+      line.split(/(?<!\bvd|\bv\.v)(?<=[.!?])\s+(?=[A-ZÀ-Ỹa-zà-ỹ0-9(\-"'“‘])/i)
+    )
+    .map((s) => s.replace(/^[-•*·]\s+/, '').trim())
+    .filter(Boolean);
+}
+
+function extractTransformationPairs(sources: string[]): { before: string; after: string }[] {
+  const seen = new Set<string>();
+  const pairs: { before: string; after: string }[] = [];
+  for (const src of sources) {
+    if (!src) continue;
+    for (const m of src.matchAll(/([\uAC00-\uD7AF]+)\s*(?:→|->)\s*([\uAC00-\uD7AF\s]+?)(?=[,.;)]|$)/g)) {
+      const before = m[1].trim();
+      const after = m[2].trim();
+      const key = `${before}->${after}`;
+      if (!before || !after || seen.has(key)) continue;
+      seen.add(key);
+      pairs.push({ before, after });
+      if (pairs.length >= 8) return pairs;
+    }
+  }
+  return pairs;
+}
 
 interface GrammarAnalyzerViewProps {
   result: AnalysisResult;
@@ -10,7 +39,6 @@ interface GrammarAnalyzerViewProps {
   onOpenExistingArchive: (item: ArchiveItem) => void;
   onPracticeGrammar?: (item: ArchiveItem) => void;
   onReanalyzeDeep?: (text: string) => void;
-  onViewHistory?: (item: ArchiveItem) => void;
 }
 
 export function GrammarAnalyzerView({
@@ -20,7 +48,6 @@ export function GrammarAnalyzerView({
   onOpenExistingArchive,
   onPracticeGrammar,
   onReanalyzeDeep,
-  onViewHistory,
 }: GrammarAnalyzerViewProps) {
   const g = result.grammarDetail!;
   const knowledge = lookupArchiveKnowledge(archive, {
@@ -52,29 +79,15 @@ export function GrammarAnalyzerView({
       <div className="rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-6 shadow-[0_6px_24px_-10px_rgba(170,105,91,0.14)] dark:border-[#523E33] dark:bg-[#2E231D]">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <div className="text-xs text-[#735343] dark:text-[#D8BFA9]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#735343] dark:text-[#D8BFA9]">
               <span className="font-extrabold text-[#B84A24] dark:text-[#FFB76D]">
                 {result.contentTypeLabelVi}
               </span>
-              <span aria-hidden="true"> · </span>
+              <span aria-hidden="true">·</span>
               <span>{g.name}</span>
-              <span aria-hidden="true"> · </span>
+              <span aria-hidden="true">·</span>
               <span className="tabular-nums font-semibold">TOPIK {g.topikLevel}</span>
-              {knowledge.status === 'saved_deep' && (
-                <span className="ml-2 rounded-full bg-[#B2D0B5]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#315236] dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]">
-                  Đã lưu (Sâu)
-                </span>
-              )}
-              {knowledge.status === 'saved_basic' && (
-                <span className="ml-2 rounded-full bg-[#FFDB7B]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#734A08] dark:bg-[#EAAF3E]/25 dark:text-[#FFE099]">
-                  Đã lưu (Cơ bản)
-                </span>
-              )}
-              {knowledge.status === 'new' && (
-                <span className="ml-2 rounded-full bg-[#C8E4E8]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#2D4F5C] dark:bg-[#6C909E]/25 dark:text-[#C8E4E8]">
-                  Mới
-                </span>
-              )}
+              <KnowledgeStatusBadge status={knowledge.status} />
             </div>
 
             <h2 className="font-korean mt-2.5 text-3xl font-bold text-[#4E3629] dark:text-[#FDF3E7]">
@@ -98,17 +111,6 @@ export function GrammarAnalyzerView({
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 Phân tích lại
-              </button>
-            )}
-            {savedItem && onViewHistory && (
-              <button
-                type="button"
-                onClick={() => onViewHistory(savedItem)}
-                title={`Xem lịch sử phiên bản (v${savedItem.currentVersion || 1})`}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#EBD8C3] bg-[#FFFDF9] px-3 py-2 text-xs font-bold text-[#6B4F3E] hover:bg-[#F9E5CC]/60 whitespace-nowrap dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2]"
-              >
-                <History className="h-3.5 w-3.5" />
-                v{savedItem.currentVersion || 1}
               </button>
             )}
             {savedItem ? (
@@ -203,28 +205,23 @@ export function GrammarAnalyzerView({
             >
               <div>
                 <div className="space-y-2 text-xs leading-relaxed text-[#3F4E54] sm:text-sm dark:text-[#E0ECEF]">
-                  {g.attachmentRulesVi
-                    .split(/(?<=[.!?])\s+/)
-                    .map((s) => s.trim())
-                    .filter(Boolean)
-                    .map((rule, idx) => (
-                      <div key={idx} className="flex items-start gap-2">
-                        <span
-                          aria-hidden="true"
-                          className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#6C909E] dark:bg-[#ADCCD1]"
-                        />
-                        <p className="font-korean">{rule}</p>
-                      </div>
-                    ))}
+                  {splitExplanationLines(g.attachmentRulesVi).map((rule, idx) => (
+                    <div key={idx} className="flex items-start gap-2.5">
+                      <span
+                        aria-hidden="true"
+                        className="mt-[0.55em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#6C909E] dark:bg-[#ADCCD1]"
+                      />
+                      <p className="min-w-0 break-words">{rule}</p>
+                    </div>
+                  ))}
                 </div>
 
-                {/* Extract quick Hangul transformation chips (e.g. 먹다 → 먹을 수 있다) */}
+                {/* Extract quick Hangul transformation chips strictly from rule & exception sections */}
                 {(() => {
-                  const pairs = Array.from(
-                    `${g.attachmentRulesVi} ${g.specialCasesVi || ''} ${g.commonMistakesVi || ''}`.matchAll(
-                      /([\uAC00-\uD7AF]+)\s*(?:→|->)\s*([\uAC00-\uD7AF\s]+?)(?=[,.;)]|$)/g
-                    )
-                  ).slice(0, 8);
+                  const pairs = extractTransformationPairs([
+                    g.attachmentRulesVi,
+                    g.specialCasesVi || '',
+                  ]);
                   if (pairs.length === 0) return null;
                   return (
                     <div className="mt-3.5">
@@ -232,29 +229,25 @@ export function GrammarAnalyzerView({
                         Chạm để nghe ví dụ biến đổi:
                       </div>
                       <div className="flex flex-wrap gap-1.5">
-                        {pairs.map((m, idx) => {
-                          const before = m[1].trim();
-                          const after = m[2].trim();
-                          return (
-                            <button
-                              key={idx}
-                              type="button"
-                              onClick={() => speakKorean(after, 'normal')}
-                              title={`Nhấn để nghe "${after}"`}
-                              className="font-korean inline-flex items-center gap-1 rounded-full border border-[#ADCCD1] bg-[#FFFDF9]/90 px-2.5 py-1 text-[11px] font-bold text-[#2D4F5C] hover:bg-[#FFFFFF] dark:border-[#6C909E]/55 dark:bg-[#2E231D] dark:text-[#C8E4E8]"
+                        {pairs.map(({ before, after }, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => speakKorean(after, 'normal')}
+                            title={`Nhấn để nghe "${after}"`}
+                            className="font-korean inline-flex items-center gap-1 rounded-full border border-[#ADCCD1] bg-[#FFFDF9]/90 px-2.5 py-1 text-[11px] font-bold text-[#2D4F5C] hover:bg-[#FFFFFF] dark:border-[#6C909E]/55 dark:bg-[#2E231D] dark:text-[#C8E4E8]"
+                          >
+                            <span className="opacity-75">{before}</span>
+                            <span
+                              aria-hidden="true"
+                              className="text-[#DD5A28] dark:text-[#FFB76D]"
                             >
-                              <span className="opacity-75">{before}</span>
-                              <span
-                                aria-hidden="true"
-                                className="text-[#DD5A28] dark:text-[#FFB76D]"
-                              >
-                                →
-                              </span>
-                              <span>{after}</span>
-                              <Volume2 className="h-3 w-3 opacity-65" />
-                            </button>
-                          );
-                        })}
+                              →
+                            </span>
+                            <span>{after}</span>
+                            <Volume2 className="h-3 w-3 opacity-65" />
+                          </button>
+                        ))}
                       </div>
                     </div>
                   );
@@ -268,7 +261,7 @@ export function GrammarAnalyzerView({
                       <div className="font-extrabold text-[#2D4F5C] dark:text-[#C8E4E8]">
                         Biến thể thì &amp; phủ định
                       </div>
-                      <p className="font-korean mt-1">{g.conjugationNotesVi}</p>
+                      <p className="mt-1 break-words">{g.conjugationNotesVi}</p>
                     </div>
                   )}
                   {g.specialCasesVi && (
@@ -276,7 +269,7 @@ export function GrammarAnalyzerView({
                       <div className="font-extrabold text-[#2D4F5C] dark:text-[#C8E4E8]">
                         Trường hợp đặc biệt
                       </div>
-                      <p className="font-korean mt-1">{g.specialCasesVi}</p>
+                      <p className="mt-1 break-words">{g.specialCasesVi}</p>
                     </div>
                   )}
                 </div>
@@ -301,7 +294,7 @@ export function GrammarAnalyzerView({
                     <div className="text-xs font-extrabold text-[#315236] dark:text-[#D4E69E]">
                       Văn nói (Giao tiếp hằng ngày)
                     </div>
-                    <p className="font-korean mt-1.5 text-xs leading-relaxed text-[#4E3629] sm:text-[13px] dark:text-[#E8D4C2]">
+                    <p className="mt-1.5 text-xs leading-relaxed text-[#4E3629] break-words sm:text-[13px] dark:text-[#E8D4C2]">
                       {g.spokenUsageVi}
                     </p>
                   </div>
@@ -311,7 +304,7 @@ export function GrammarAnalyzerView({
                     <div className="text-xs font-extrabold text-[#5C412E] dark:text-[#F6E2C7]">
                       Văn viết (Trang trọng / Học thuật)
                     </div>
-                    <p className="font-korean mt-1.5 text-xs leading-relaxed text-[#4E3629] sm:text-[13px] dark:text-[#E8D4C2]">
+                    <p className="mt-1.5 text-xs leading-relaxed text-[#4E3629] break-words sm:text-[13px] dark:text-[#E8D4C2]">
                       {g.writtenUsageVi}
                     </p>
                   </div>
@@ -332,19 +325,15 @@ export function GrammarAnalyzerView({
                 </h3>
               </div>
               <div className="space-y-1.5 text-xs leading-relaxed text-[#5C412E] sm:text-[13px] dark:text-[#F6E9DC]">
-                {g.commonMistakesVi
-                  .split(/(?<=[.!?])\s+/)
-                  .map((s) => s.trim())
-                  .filter(Boolean)
-                  .map((line, idx) => (
-                    <div key={idx} className="flex items-start gap-2">
-                      <span
-                        aria-hidden="true"
-                        className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#D98218] dark:bg-[#FFE099]"
-                      />
-                      <p className="font-korean">{line}</p>
-                    </div>
-                  ))}
+                {splitExplanationLines(g.commonMistakesVi).map((line, idx) => (
+                  <div key={idx} className="flex items-start gap-2.5">
+                    <span
+                      aria-hidden="true"
+                      className="mt-[0.55em] h-1.5 w-1.5 shrink-0 rounded-full bg-[#D98218] dark:bg-[#FFE099]"
+                    />
+                    <p className="min-w-0 break-words">{line}</p>
+                  </div>
+                ))}
               </div>
             </div>
           )}

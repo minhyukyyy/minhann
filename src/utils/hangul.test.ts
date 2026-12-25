@@ -4,14 +4,34 @@ import { calculateNextSRS, computeArchiveMetrics, createInitialSRS, DAY_MS } fro
 import {
   auditArchiveIntegrity,
   buildAnalysisCacheKey,
+  buildAutoArchiveItemFromDraft,
   buildCanonicalKey,
   computePartialCoverage,
   findArchiveDuplicate,
+  mergeDeduplicatedExamples,
   normalizeGrammarPattern,
+  resolveLinkedSentenceKnowledge,
   sanitizeSnapshotsForCategory,
 } from './archiveMatch';
+import {
+  buildCompactStructuralResult,
+  classifyInputKind,
+  mergeClauseAnalyses,
+  splitParagraphSentences,
+  splitSentenceIntoClauses,
+  validateStructuralResult,
+} from './longTextProcessor';
 import { computeContentHash, mergeLocalAndCloudArchive } from './syncMerge';
-import { ArchiveItem } from '../types/hangul';
+import {
+  applySchemaUpgrade,
+  DB_VERSION,
+  LEGACY_STORE_REVISIONS,
+  mergeBackupArchiveItems,
+  UpgradeableDatabase,
+  validateBackupPayload,
+} from './archiveDb';
+import { extractJsonObjectSafe, isJsonTruncated } from './jsonGuard';
+import { AnalysisResult, ArchiveItem } from '../types/hangul';
 import { POS_COLOR_MAP, SYNTAX_COLOR_MAP, getPosSpec, getSyntaxSpec } from './colorSystem';
 import { buildExerciseForItem } from './exercises';
 import { buildSeedArchiveItems } from './seedData';
@@ -459,9 +479,9 @@ test('P0: sanitizeSnapshotsForCategory strips incompatible snapshots and auditAr
   assert.equal(report.missingSnapshot.length, 2);
 });
 
-test('P2: mergeLocalAndCloudArchive preserves local-only items, respects tombstones, and prefers higher version', () => {
+test('P2: mergeLocalAndCloudArchive preserves local-only items, respects tombstones, and resolves by updatedAt', () => {
   const base = createInitialSRS(1000, true);
-  const makeItem = (id: string, korean: string, updatedAt: number, currentVersion = 1): ArchiveItem => ({
+  const makeItem = (id: string, korean: string, updatedAt: number): ArchiveItem => ({
     id,
     canonicalKey: `vocabulary:${korean}`,
     category: 'vocabulary',
@@ -474,35 +494,49 @@ test('P2: mergeLocalAndCloudArchive preserves local-only items, respects tombsto
     topic: 'Chung',
     folder: 'Chung',
     tags: [],
-    importance: 2,
+    importance: 1,
     notes: '',
     examples: [],
-    currentVersion,
     srs: base,
     createdAt: 1000,
     updatedAt,
   });
 
   const local = [
-    makeItem('local-only', '사과', 5000, 1),
-    makeItem('shared', '학교', 4000, 3), // higher version wins over newer timestamp? yes, v3 > v2
-    makeItem('deleted-offline', '우유', 2000, 1),
+    makeItem('local-only', '사과', 5000),
+    makeItem('shared-local-newer', '학교', 9000),
+    makeItem('shared-cloud-newer', '도서관(old)', 4000),
+    makeItem('shared-tie-pending', '커피(local)', 7000),
+    makeItem('deleted-offline', '우유', 2000),
   ];
   const cloud = [
-    makeItem('cloud-only', '바다', 6000, 1),
-    makeItem('shared', '학교(old)', 9000, 2),
-    makeItem('deleted-offline', '우유', 2500, 1),
+    makeItem('cloud-only', '바다', 6000),
+    makeItem('shared-local-newer', '학교(old)', 4000),
+    makeItem('shared-cloud-newer', '도서관', 8000),
+    makeItem('shared-tie-pending', '커피(cloud)', 7000),
+    makeItem('deleted-offline', '우유', 2500),
   ];
   const tombstones = [{ id: 'deleted-offline', deletedAt: 3000 }];
+  const pending = new Set(['shared-tie-pending', 'shared-cloud-newer']);
 
-  const res = mergeLocalAndCloudArchive(local, cloud, tombstones, new Set());
+  const res = mergeLocalAndCloudArchive(local, cloud, tombstones, pending);
   const ids = res.merged.map((x) => x.id).sort();
-  assert.deepEqual(ids, ['cloud-only', 'local-only', 'shared']);
-  assert.equal(res.merged.find((x) => x.id === 'shared')?.korean, '학교');
+  assert.deepEqual(ids, [
+    'cloud-only',
+    'local-only',
+    'shared-cloud-newer',
+    'shared-local-newer',
+    'shared-tie-pending',
+  ]);
+  assert.equal(res.merged.find((x) => x.id === 'shared-local-newer')?.korean, '학교');
+  assert.equal(res.merged.find((x) => x.id === 'shared-cloud-newer')?.korean, '도서관');
+  assert.equal(res.merged.find((x) => x.id === 'shared-tie-pending')?.korean, '커피(local)');
+  assert.equal(res.conflicts.length, 1);
+  assert.equal(res.conflicts[0].itemId, 'shared-cloud-newer');
   assert.deepEqual(res.toDeleteFromCloud, ['deleted-offline']);
   assert.deepEqual(
     res.toPushToCloud.map((x) => x.id).sort(),
-    ['local-only', 'shared']
+    ['local-only', 'shared-local-newer', 'shared-tie-pending']
   );
 });
 
@@ -532,3 +566,486 @@ test('P3: buildAnalysisCacheKey versions cache by promptVersion, schemaVersion, 
   assert.notEqual(k1, k3);
   assert.notEqual(computeContentHash('a'), computeContentHash('b'));
 });
+
+test('Đợt 2: longTextProcessor classifies input, preserves paragraph offsets, and splits >3,500-char sentence on clause boundaries', () => {
+  assert.equal(classifyInputKind('공부하다'), 'word_or_phrase');
+  assert.equal(classifyInputKind('오늘 날씨가 정말 좋아요.'), 'single_sentence');
+
+  const paragraph = '오늘 아침에 일찍 일어났습니다. 따뜻한 커피를 마셨어요!\n그리고 한국어를 공부했습니다?';
+  assert.equal(classifyInputKind(paragraph), 'paragraph');
+  const spans = splitParagraphSentences(paragraph);
+  assert.equal(spans.length, 3);
+  for (const s of spans) {
+    assert.equal(paragraph.slice(s.startOffset, s.endOffset), s.original);
+  }
+
+  // Construct a single complex Korean sentence strictly > 3,500 characters (no terminal period inside)
+  const clauseUnit =
+    '오늘 아침부터 친구들과 함께 도서관에서 한국어 문법과 어휘를 열심히 공부했기 때문에, ';
+  const longSentence = `${clauseUnit.repeat(85)}마침내 시험에서 아주 좋은 결과를 얻을 수 있었습니다.`;
+  assert.ok(longSentence.length > 3500, `Expected > 3500 chars, got ${longSentence.length}`);
+  assert.equal(classifyInputKind(longSentence), 'long_complex_sentence');
+
+  const clauses = splitSentenceIntoClauses(longSentence);
+  assert.ok(clauses.length >= 9);
+  for (const cl of clauses) {
+    assert.equal(longSentence.slice(cl.startOffset, cl.endOffset), cl.original);
+    assert.ok(cl.original.length > 0 && cl.original.length <= 420);
+    // Must not start with broken comma or lose connective words
+    assert.ok(!cl.original.startsWith(','));
+  }
+
+  // Verify no content lost between clauses when joined
+  const reconstructedLen = clauses.reduce((sum, c) => sum + c.original.replace(/\s+/g, '').length, 0);
+  const originalNonWsLen = longSentence.replace(/\s+/g, '').length;
+  assert.equal(reconstructedLen, originalNonWsLen);
+});
+
+test('Đợt 2: mergeClauseAnalyses builds ONE unified parseTree, handles partial failure, and validateStructuralResult rejects partial results', () => {
+  const original = '비가 많이 왔지만, 우리는 공원에 갔어요.';
+  const clauses = [
+    { id: 'clause-1', startOffset: 0, endOffset: 10, original: '비가 많이 왔지만,' },
+    { id: 'clause-2', startOffset: 11, endOffset: original.length, original: '우리는 공원에 갔어요.' },
+  ];
+
+  const makeClauseResult = (text: string, vi: string): AnalysisResult => ({
+    id: `c-${vi}`,
+    inputRaw: text,
+    detectedLanguage: 'Korean',
+    contentType: 'sentence',
+    contentTypeLabelVi: 'Câu hoàn chỉnh',
+    confidence: 'high',
+    sentence: {
+      original: text,
+      naturalTranslationVi: vi,
+      literalTranslationVi: vi,
+      romanization: '',
+      actualPronunciation: '',
+      topikLevel: 2,
+      morphemes: [
+        {
+          id: 'm1',
+          text: text.split(' ')[0],
+          surfaceWord: text.split(' ')[0],
+          baseForm: text.split(' ')[0],
+          pos: 'noun',
+          posLabelVi: 'Danh từ',
+          posLabelEn: 'Noun',
+          meaningVi: 'chủ ngữ',
+          functionVi: 'chủ ngữ',
+          explanationVi: 'Danh từ chỉ chủ thể',
+          surfaceIndex: 0,
+        },
+        {
+          id: 'm2',
+          text: text.split(' ')[1] || '가요',
+          surfaceWord: text.split(' ')[1] || '가요',
+          baseForm: '가다',
+          pos: 'verb',
+          posLabelVi: 'Động từ',
+          posLabelEn: 'Verb',
+          meaningVi: 'hành động',
+          functionVi: 'vị ngữ',
+          explanationVi: 'Động từ chính',
+          surfaceIndex: 1,
+        },
+      ],
+      parseTree: {
+        id: 'node-root',
+        labelVi: 'Mệnh đề',
+        labelEn: 'Clause',
+        role: 'root',
+        koreanText: text,
+        meaningVi: vi,
+        functionVi: 'cấu trúc',
+        morphemeIds: ['m1', 'm2'],
+        children: [
+          {
+            id: 'np1',
+            labelVi: 'Chủ ngữ',
+            labelEn: 'Subject',
+            role: 'subject',
+            koreanText: text.split(' ')[0],
+            meaningVi: 'chủ ngữ',
+            functionVi: 'chủ ngữ',
+            morphemeIds: ['m1'],
+          },
+          {
+            id: 'vp1',
+            labelVi: 'Vị ngữ',
+            labelEn: 'Predicate',
+            role: 'predicate',
+            koreanText: text.split(' ')[1] || '가요',
+            meaningVi: 'vị ngữ',
+            functionVi: 'vị ngữ',
+            morphemeIds: ['m2'],
+          },
+        ],
+      },
+    },
+    vocabularyList: [
+      {
+        id: `w-${vi}`,
+        word: '공원',
+        dictionaryForm: '공원',
+        romanization: '',
+        pos: 'noun',
+        posLabelVi: 'Danh từ',
+        meaningVi: 'Công viên',
+        meaningEn: 'park',
+        detailedExplanationVi: 'Nơi đi dạo',
+        examples: [],
+        topikLevel: 1,
+      },
+    ],
+    grammarList: [
+      {
+        id: `g-${vi}`,
+        name: 'Nhưng',
+        pattern: '지만',
+        canonicalPattern: '-지만',
+        formula: 'V/A + 지만',
+        meaningVi: 'Nhưng',
+        meaningEn: 'but',
+        usageVi: 'Đối lập',
+        attachmentRulesVi: 'Gắn trực tiếp vào gốc',
+        examples: [],
+        topikLevel: 1,
+      },
+    ],
+    analyzedAt: 1000,
+  });
+
+  // Partial failure: clause 1 ok, clause 2 failed
+  const partial = mergeClauseAnalyses(original, [
+    { clause: clauses[0], result: makeClauseResult(clauses[0].original, 'Tuy trời mưa nhiều') },
+    { clause: clauses[1], error: 'Timeout' },
+  ]);
+  assert.equal(partial.isPartial, true);
+  assert.equal(partial.failedClauses?.length, 1);
+  assert.equal(partial.failedClauses?.[0].id, 'clause-2');
+  const partialCheck = validateStructuralResult(partial, original);
+  assert.equal(partialCheck.valid, false); // MUST NOT cache partial results
+
+  // Retry succeeds only for clause 2 and merges cleanly with clause 1
+  const complete = mergeClauseAnalyses(original, [
+    { clause: clauses[0], result: makeClauseResult(clauses[0].original, 'Tuy trời mưa nhiều') },
+    { clause: clauses[1], result: makeClauseResult(clauses[1].original, 'chúng tôi đã đi công viên.') },
+  ]);
+  assert.equal(complete.isPartial, false);
+  assert.equal(complete.failedClauses, undefined);
+  assert.equal(complete.sentence?.morphemes.length, 4);
+  const ids = complete.sentence!.morphemes.map((m) => m.id);
+  assert.deepEqual(ids, ['m1', 'm2', 'm3', 'm4']);
+  assert.equal(complete.vocabularyList.length, 1); // deduplicated
+  assert.equal(complete.grammarList.length, 1); // deduplicated
+
+  const completeCheck = validateStructuralResult(complete, original);
+  assert.equal(completeCheck.valid, true);
+  assert.equal(completeCheck.uniqueMorphemeIds, true);
+  assert.equal(completeCheck.allTreeMorphemeRefsValid, true);
+  assert.equal(completeCheck.allOffsetsValid, true);
+
+  const compact = buildCompactStructuralResult(complete);
+  assert.ok(compact);
+  assert.equal(compact!.clauses.length, 2);
+  assert.equal(compact!.morphemes.length, 4);
+});
+
+test('Đợt 1 & 3: buildAutoArchiveItemFromDraft sets defaults, mergeDeduplicatedExamples deduplicates, and resolveLinkedSentenceKnowledge pulls latest canonical Archive entry', () => {
+  const now = 1_700_000_000_000;
+  const srs = createInitialSRS(now, true);
+
+  const mergedExamples = mergeDeduplicatedExamples(
+    [{ korean: '학교에 가요.', vietnamese: 'Đi đến trường.' }],
+    [
+      { korean: '학교에 가요', vietnamese: 'Đi đến trường (trùng)' },
+      { korean: '내일 학교에 가요.', vietnamese: 'Ngày mai đi đến trường.' },
+    ]
+  );
+  assert.equal(mergedExamples.length, 2);
+
+  const deepWordSnapshot = {
+    id: 'w-deep',
+    word: '공부하다',
+    dictionaryForm: '공부하다',
+    romanization: '',
+    pos: 'verb' as const,
+    posLabelVi: 'Động từ',
+    meaningVi: 'Học tập chuyên sâu',
+    meaningEn: 'study',
+    detailedExplanationVi: 'Giải thích chuyên sâu đã được cập nhật trong Kho.',
+    examples: [{ korean: '매일 한국어를 공부해요.', vietnamese: 'Mỗi ngày học tiếng Hàn.' }],
+    topikLevel: 1,
+    nuanceVi: 'Thường dùng cho học tập có hệ thống.',
+  };
+
+  const wordItem = buildAutoArchiveItemFromDraft(
+    {
+      category: 'vocabulary',
+      title: '공부하다',
+      korean: '공부하다',
+      dictionaryForm: '공부하다',
+      meaningVi: 'Học tập chuyên sâu',
+      explanationVi: 'Giải thích chuyên sâu đã được cập nhật trong Kho.',
+      topikLevel: 2,
+      topic: 'Học tập',
+      examples: deepWordSnapshot.examples,
+      wordSnapshot: deepWordSnapshot,
+    },
+    srs,
+    { id: 'arch-word-1', timestamp: now }
+  );
+
+  assert.equal(wordItem.importance, 1);
+  assert.equal(wordItem.notes, '');
+  assert.equal(wordItem.folder, 'Học tập');
+  assert.ok(wordItem.tags.includes('topik-2'));
+  assert.ok(wordItem.tags.includes('hoc-tap'));
+
+  const sentenceDraftResult: AnalysisResult = {
+    id: 'sent-1',
+    inputRaw: '공부해요.',
+    detectedLanguage: 'Korean',
+    contentType: 'sentence',
+    contentTypeLabelVi: 'Câu hoàn chỉnh',
+    confidence: 'high',
+    vocabularyList: [
+      {
+        id: 'w-old',
+        word: '공부해요',
+        dictionaryForm: '공부하다',
+        romanization: '',
+        pos: 'verb',
+        posLabelVi: 'Động từ',
+        meaningVi: 'Học (cơ bản)',
+        meaningEn: 'study',
+        detailedExplanationVi: '',
+        examples: [],
+        topikLevel: 1,
+      },
+    ],
+    grammarList: [],
+    analyzedAt: now,
+  };
+
+  const sentenceItem = buildAutoArchiveItemFromDraft(
+    {
+      category: 'sentence',
+      title: '공부해요.',
+      korean: '공부해요.',
+      dictionaryForm: '공부해요.',
+      meaningVi: 'Tôi học.',
+      explanationVi: '',
+      topikLevel: 1,
+      topic: 'Chung',
+      examples: [],
+      sentenceSnapshot: sentenceDraftResult,
+    },
+    srs,
+    { id: 'arch-sent-1', timestamp: now, archiveForLinks: [wordItem] }
+  );
+  assert.equal(sentenceItem.folder, 'Câu mẫu trọng tâm');
+  assert.equal(sentenceItem.linkedKnowledgeRefs?.length, 1);
+  assert.equal(sentenceItem.linkedKnowledgeRefs?.[0].archiveItemId, 'arch-word-1');
+
+  const resolved = resolveLinkedSentenceKnowledge(sentenceDraftResult, [wordItem]);
+  assert.equal(resolved.reusedCount, 1);
+  assert.equal(resolved.result.vocabularyList[0].meaningVi, 'Học tập chuyên sâu');
+  assert.equal(
+    resolved.result.vocabularyList[0].detailedExplanationVi,
+    'Giải thích chuyên sâu đã được cập nhật trong Kho.'
+  );
+  assert.equal(resolved.result.vocabularyList[0].word, '공부해요');
+});
+
+test('Giai đoạn 1: IndexedDB v2 -> v3 upgrade deletes ONLY legacy revisions store and preserves all active stores', () => {
+  assert.equal(DB_VERSION, 3);
+  assert.equal(LEGACY_STORE_REVISIONS, 'revisions');
+
+  const stores = new Set<string>([
+    'archive',
+    'history',
+    'meta',
+    'analysis_cache',
+    'sync_outbox',
+    'tombstones',
+    'revisions',
+  ]);
+  const deleted: string[] = [];
+  const created: string[] = [];
+  const mockDb: UpgradeableDatabase = {
+    objectStoreNames: { contains: (name) => stores.has(name) },
+    createObjectStore: (name) => {
+      stores.add(name);
+      created.push(name);
+      return { createIndex: () => undefined };
+    },
+    deleteObjectStore: (name) => {
+      stores.delete(name);
+      deleted.push(name);
+    },
+  };
+
+  const first = applySchemaUpgrade(mockDb);
+  assert.equal(first.deletedLegacyRevisions, true);
+  assert.deepEqual(deleted, ['revisions']);
+  assert.deepEqual(created, []);
+  assert.equal(stores.has('revisions'), false);
+  for (const keep of ['archive', 'history', 'meta', 'analysis_cache', 'sync_outbox', 'tombstones']) {
+    assert.equal(stores.has(keep), true, `Expected store ${keep} to be preserved`);
+  }
+
+  // Idempotent second run when 'revisions' no longer exists
+  const second = applySchemaUpgrade(mockDb);
+  assert.equal(second.deletedLegacyRevisions, false);
+  assert.deepEqual(deleted, ['revisions']);
+});
+
+test('Giai đoạn 3: jsonGuard parses valid/fenced/trailing-comma JSON and classifies empty/truncated/invalid errors', () => {
+  assert.equal(isJsonTruncated('{"a": 1, "b": [1, 2]}'), false);
+  assert.equal(isJsonTruncated('{"a": "unclosed'), true);
+  assert.equal(isJsonTruncated('{"a": [1, 2}'), false); // malformed nesting, not truncation
+
+  const direct = extractJsonObjectSafe('{"ok": true, "count": 2}');
+  assert.equal(direct.repaired, false);
+  assert.equal(direct.data.ok, true);
+
+  const fenced = extractJsonObjectSafe('```json\n{"sentence": {"original": "안녕하세요."}}\n```');
+  assert.equal(fenced.repaired, false);
+  assert.ok(fenced.data.sentence);
+
+  const trailingComma = extractJsonObjectSafe('Lời dẫn\n{"items": ["가", "나",], "ok": true,}\n');
+  assert.equal(trailingComma.repaired, true);
+  assert.deepEqual(trailingComma.data.items, ['가', '나']);
+
+  assert.throws(
+    () => extractJsonObjectSafe('   '),
+    (err: unknown) => (err as { code?: string }).code === 'JSON_EMPTY'
+  );
+  assert.throws(
+    () => extractJsonObjectSafe('{"sentence": {"original": "오늘 도서관에서"'),
+    (err: unknown) => (err as { code?: string }).code === 'JSON_TRUNCATED'
+  );
+  assert.throws(
+    () => extractJsonObjectSafe('not json at all'),
+    (err: unknown) => (err as { code?: string }).code === 'JSON_INVALID'
+  );
+});
+
+test('Giai đoạn 4: validateBackupPayload rejects bad files, strips prototype keys, ignores legacy revisions, and mergeBackupArchiveItems avoids duplicates', () => {
+  assert.equal(validateBackupPayload(null).valid, false);
+  assert.equal(validateBackupPayload([]).valid, false);
+  assert.equal(validateBackupPayload({ app: 'OTHER', version: 3, archive: [] }).valid, false);
+  assert.equal(
+    validateBackupPayload({ app: 'HANGUL_AI_PRIVATE', version: 99, archive: [] }).valid,
+    false
+  );
+
+  const now = 1_700_000_000_000;
+  const evilJson = JSON.parse(
+    JSON.stringify({
+      app: 'HANGUL_AI_PRIVATE',
+      version: 2,
+      exportedAt: now,
+      revisions: [{ id: 'legacy-rev-should-be-ignored' }],
+      ['__proto__']: { polluted: true },
+      archive: [
+        {
+          id: 'item-1',
+          canonicalKey: 'vocabulary:사과',
+          category: 'vocabulary',
+          title: '사과',
+          korean: '사과',
+          dictionaryForm: '사과',
+          meaningVi: 'Quả táo',
+          explanationVi: 'Trái cây',
+          topikLevel: 1,
+          topic: 'Ăn uống',
+          folder: 'Chung',
+          tags: ['topik-1'],
+          importance: 1,
+          notes: 'ghi chú cũ',
+          examples: [{ korean: '사과를 먹어요.', vietnamese: 'Ăn táo.' }],
+          srs: createInitialSRS(now, true),
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: '',
+          korean: 'broken',
+          category: 'vocabulary',
+        },
+      ],
+      history: [{ itemId: 'item-1', timestamp: now, rating: 'good', responseTimeMs: 1000, usedHint: false }],
+    })
+  );
+
+  const checked = validateBackupPayload(evilJson);
+  assert.equal(checked.valid, true);
+  assert.equal(checked.validArchiveCount, 1);
+  assert.equal(checked.validHistoryCount, 1);
+  assert.equal(checked.skippedInvalidItems, 1);
+  assert.equal(Object.prototype.hasOwnProperty.call(checked.payload!, 'revisions'), false);
+  assert.equal(({} as { polluted?: boolean }).polluted, undefined);
+
+  const existing: ArchiveItem[] = [
+    {
+      ...checked.payload!.archive[0],
+      srs: { ...createInitialSRS(now, true), totalReviews: 5, intervalDays: 7 },
+      notes: 'ghi chú quan trọng',
+      updatedAt: now + 500,
+    },
+  ];
+  const incoming: ArchiveItem[] = [
+    // Different ID, same logical key (category + canonicalKey + senseId), newer updatedAt + new example
+    {
+      ...checked.payload!.archive[0],
+      id: 'item-duplicate-id',
+      meaningVi: 'Quả táo đỏ',
+      notes: '',
+      examples: [
+        { korean: '사과를 먹어요.', vietnamese: 'Ăn táo.' },
+        { korean: '사과가 맛있어요.', vietnamese: 'Táo ngon.' },
+      ],
+      srs: { ...createInitialSRS(now, true), totalReviews: 1, intervalDays: 1 },
+      updatedAt: now + 2000,
+    },
+    // Brand-new item
+    {
+      ...checked.payload!.archive[0],
+      id: 'item-new',
+      canonicalKey: 'vocabulary:물',
+      title: '물',
+      korean: '물',
+      dictionaryForm: '물',
+      meaningVi: 'Nước',
+      examples: [],
+      updatedAt: now + 1000,
+    },
+  ];
+
+  const mergedRes = mergeBackupArchiveItems(existing, incoming);
+  assert.equal(mergedRes.addedCount, 1);
+  assert.equal(mergedRes.updatedCount, 1);
+  assert.equal(mergedRes.skippedCount, 0);
+  assert.equal(mergedRes.merged.length, 2);
+  const apple = mergedRes.merged.find((x) => x.korean === '사과')!;
+  assert.equal(apple.id, 'item-1'); // keeps existing ID
+  assert.equal(apple.meaningVi, 'Quả táo đỏ'); // newer content applied
+  assert.equal(apple.notes, 'ghi chú quan trọng'); // non-empty note preserved
+  assert.equal(apple.srs.totalReviews, 5); // higher review count SRS preserved
+  assert.equal(apple.examples.length, 2); // examples deduplicated & merged
+});
+
+test('Giai đoạn 5: Unicode punctuation and long mixed Korean sentences classify and split safely', () => {
+  const mixed = '오늘 “한국어” 시험을 준비하느라, 친구들과 카페에서 3시간 동안 이야기하면서 공부했어요! 정말 뿌듯해요. 😊';
+  const kind = classifyInputKind(mixed);
+  assert.equal(kind, 'paragraph');
+  const sentences = splitParagraphSentences(mixed);
+  assert.ok(sentences.length >= 2);
+  for (const s of sentences) {
+    assert.equal(mixed.slice(s.startOffset, s.endOffset), s.original);
+  }
+});
+

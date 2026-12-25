@@ -15,7 +15,7 @@ import {
   writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { ArchiveItem, ArchiveRevision, ReviewAttempt } from '../types/hangul';
+import { ArchiveItem, ReviewAttempt } from '../types/hangul';
 import { normalizeArchiveItem } from '../utils/archiveMatch';
 import { StreakState, normalizeStreakState } from '../utils/streak';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -63,8 +63,10 @@ const OPTIONAL_ARCHIVE_KEYS = [
   'grammarSnapshot',
   'sentenceSnapshot',
   'comparisonSnapshot',
-  'lastRevisionId',
   'linkedKnowledgeRefs',
+  // Legacy fields cleaned up via deleteField() on update
+  'currentVersion',
+  'lastRevisionId',
 ] as const;
 
 function toArchivePayload(rawItem: ArchiveItem, uid: string) {
@@ -131,10 +133,6 @@ function toArchivePayload(rawItem: ArchiveItem, uid: string) {
   if (item.grammarSnapshot) payload.grammarSnapshot = stripUndefined(item.grammarSnapshot);
   if (item.sentenceSnapshot) payload.sentenceSnapshot = stripUndefined(item.sentenceSnapshot);
   if (item.comparisonSnapshot) payload.comparisonSnapshot = stripUndefined(item.comparisonSnapshot);
-  if (typeof item.currentVersion === 'number' && Number.isFinite(item.currentVersion) && item.currentVersion >= 1) {
-    payload.currentVersion = Math.min(100000, Math.max(1, Math.round(item.currentVersion)));
-  }
-  if (item.lastRevisionId) payload.lastRevisionId = clampStr(item.lastRevisionId, 128);
   if (Array.isArray(item.linkedKnowledgeRefs) && item.linkedKnowledgeRefs.length > 0) {
     payload.linkedKnowledgeRefs = stripUndefined(item.linkedKnowledgeRefs.slice(0, 100));
   }
@@ -167,8 +165,6 @@ function fromFirestoreArchiveDoc(data: Record<string, unknown>): ArchiveItem {
     grammarSnapshot: data.grammarSnapshot as ArchiveItem['grammarSnapshot'],
     sentenceSnapshot: data.sentenceSnapshot as ArchiveItem['sentenceSnapshot'],
     comparisonSnapshot: data.comparisonSnapshot as ArchiveItem['comparisonSnapshot'],
-    currentVersion: typeof data.currentVersion === 'number' ? data.currentVersion : undefined,
-    lastRevisionId: typeof data.lastRevisionId === 'string' ? data.lastRevisionId : undefined,
     linkedKnowledgeRefs: Array.isArray(data.linkedKnowledgeRefs)
       ? (data.linkedKnowledgeRefs as ArchiveItem['linkedKnowledgeRefs'])
       : undefined,
@@ -346,58 +342,6 @@ export async function upsertCloudArchiveItem(uid: string, item: ArchiveItem): Pr
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
-  }
-}
-
-export async function upsertCloudRevision(uid: string, revision: ArchiveRevision): Promise<void> {
-  const itemId = sanitizeDocId(revision.itemId);
-  const revId = sanitizeDocId(revision.revisionId);
-  const path = `users/${uid}/archive/${itemId}/revisions/${revId}`;
-  const safeVersion = Math.min(100000, Math.max(1, Math.round(Number(revision.version) || 1)));
-  const safeExamples = (Array.isArray(revision.examples) ? revision.examples : [])
-    .slice(0, 20)
-    .map((ex) =>
-      stripUndefined({
-        korean: clampStr(ex.korean, 600),
-        vietnamese: clampStr(ex.vietnamese, 600),
-        ...(ex.romanization ? { romanization: clampStr(ex.romanization, 600) } : {}),
-        ...(ex.english ? { english: clampStr(ex.english, 600) } : {}),
-        ...(ex.level ? { level: clampStr(ex.level, 40) } : {}),
-        ...(ex.note ? { note: clampStr(ex.note, 400) } : {}),
-      })
-    );
-  try {
-    await setDoc(
-      doc(db, 'users', uid, 'archive', itemId, 'revisions', revId),
-      stripUndefined({
-        ownerId: uid,
-        revisionId: revId,
-        itemId,
-        version: safeVersion,
-        category: revision.category,
-        title: clampStr(revision.title, 300),
-        korean: clampStr(revision.korean, 1000),
-        dictionaryForm: clampStr(revision.dictionaryForm, 1000),
-        canonicalKey: clampStr(revision.canonicalKey, 300),
-        meaningVi: clampStr(revision.meaningVi, 1000),
-        ...(revision.meaningEn ? { meaningEn: clampStr(revision.meaningEn, 1000) } : {}),
-        ...(revision.pronunciation ? { pronunciation: clampStr(revision.pronunciation, 1000) } : {}),
-        explanationVi: clampStr(revision.explanationVi, 4000),
-        examples: safeExamples,
-        analyzedAt: Number(revision.analyzedAt) || Date.now(),
-        source: revision.source,
-        sourceHash: clampStr(revision.sourceHash, 128),
-        reason: clampStr(revision.reason, 300),
-        ...(revision.changeNote ? { changeNote: clampStr(revision.changeNote, 500) } : {}),
-        ...(revision.wordSnapshot ? { wordSnapshot: revision.wordSnapshot } : {}),
-        ...(revision.grammarSnapshot ? { grammarSnapshot: revision.grammarSnapshot } : {}),
-        ...(revision.sentenceSnapshot ? { sentenceSnapshot: revision.sentenceSnapshot } : {}),
-        ...(revision.comparisonSnapshot ? { comparisonSnapshot: revision.comparisonSnapshot } : {}),
-        createdAt: serverTimestamp(),
-      })
-    );
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
   }
 }
 

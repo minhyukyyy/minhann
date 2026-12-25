@@ -1,7 +1,8 @@
 import { Bookmark, BookmarkCheck, Volume2 } from 'lucide-react';
 import { AnalysisResult, ArchiveItem, SaveModalDraft } from '../types/hangul';
-import { findArchiveDuplicate } from '../utils/archiveMatch';
+import { findArchiveDuplicate, lookupArchiveKnowledge } from '../utils/archiveMatch';
 import { speakKorean } from '../utils/tts';
+import { KnowledgeStatusBadge } from './KnowledgeStatusBadge';
 
 interface ComparisonAnalyzerViewProps {
   result: AnalysisResult;
@@ -21,6 +22,11 @@ export function ComparisonAnalyzerView({
     category: 'comparison',
     dictionaryForm: c.title,
     korean: c.title,
+    meaningVi: c.summaryTipVi,
+  });
+  const knowledge = lookupArchiveKnowledge(archive, {
+    category: 'comparison',
+    form: c.title,
     meaningVi: c.summaryTipVi,
   });
 
@@ -45,12 +51,13 @@ export function ComparisonAnalyzerView({
       <div className="rounded-3xl border border-[#EBD8C3] bg-[#FFFDF9] p-6 shadow-[0_6px_24px_-10px_rgba(170,105,91,0.14)] dark:border-[#523E33] dark:bg-[#2E231D]">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <div className="text-xs text-[#735343] dark:text-[#D8BFA9]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#735343] dark:text-[#D8BFA9]">
               <span className="font-extrabold text-[#B84A24] dark:text-[#FFB76D]">
                 {result.contentTypeLabelVi}
               </span>
-              <span aria-hidden="true"> · </span>
+              <span aria-hidden="true">·</span>
               <span className="tabular-nums font-semibold">TOPIK {c.topikLevel}</span>
+              <KnowledgeStatusBadge status={knowledge.status} />
             </div>
             <h2 className="font-korean mt-2 text-2xl font-bold text-[#4E3629] sm:text-3xl dark:text-[#FDF3E7]">
               {c.title}

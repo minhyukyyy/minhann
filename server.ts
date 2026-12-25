@@ -4,6 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import { extractJsonObjectSafe } from './src/utils/jsonGuard.ts';
 
 const YOUTUBE_HOSTS = new Set([
   'youtube.com',
@@ -350,21 +351,59 @@ const VALID_ROLES = new Set([
 ]);
 
 function extractJsonObject(raw: string): Record<string, unknown> {
-  const trimmed = raw.trim();
-  const unfenced = trimmed
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/i, '')
-    .trim();
-  try {
-    return JSON.parse(unfenced) as Record<string, unknown>;
-  } catch {
-    const start = unfenced.indexOf('{');
-    const end = unfenced.lastIndexOf('}');
-    if (start !== -1 && end > start) {
-      return JSON.parse(unfenced.slice(start, end + 1)) as Record<string, unknown>;
+  const { data } = extractJsonObjectSafe(raw);
+  return data;
+}
+
+function isRetryableJsonError(err: unknown): boolean {
+  const code = (err as { code?: string } | null)?.code;
+  return code === 'JSON_TRUNCATED' || code === 'JSON_INVALID' || code === 'JSON_EMPTY';
+}
+
+async function requestParsedJsonWithRetry(options: {
+  models: string[];
+  input: string;
+  system_instruction: string;
+  thinking_level: ThinkingLevelOption;
+  validate?: (parsed: Record<string, unknown>) => boolean;
+}): Promise<Record<string, unknown>> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const attemptInput =
+      attempt === 0
+        ? options.input
+        : `${options.input}\n\nLƯU Ý QUAN TRỌNG: Lần phản hồi trước bị cắt ngang hoặc sai cấu trúc JSON. Hãy trả về DUY NHẤT một đối tượng JSON hoàn chỉnh, đóng đủ ngoặc nhọn/vuông, KHÔNG thêm markdown fence hay lời dẫn.`;
+
+    const interaction = await createTextInteraction({
+      models: options.models,
+      input: attemptInput,
+      system_instruction: options.system_instruction,
+      thinking_level: options.thinking_level,
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+      },
+    });
+
+    const rawJson = interaction.output_text?.trim() ?? '';
+    try {
+      const { data } = extractJsonObjectSafe(rawJson);
+      if (options.validate && !options.validate(data)) {
+        const schemaErr = new Error('Phản hồi AI thiếu trường cấu trúc bắt buộc.');
+        (schemaErr as Error & { code?: string }).code = 'JSON_INVALID';
+        throw schemaErr;
+      }
+      return data;
+    } catch (err) {
+      lastError = err;
+      if (attempt === 0 && isRetryableJsonError(err)) {
+        console.warn('Retrying AI request once after JSON issue:', (err as { code?: string }).code);
+        continue;
+      }
+      throw err;
     }
-    throw new Error('Không thể giải mã JSON từ phản hồi của AI.');
   }
+  throw lastError;
 }
 
 function sanitizeSyntaxNode(node: unknown, fallbackId: string): Record<string, unknown> {
@@ -574,6 +613,36 @@ function normalizeAnalysisPayload(parsed: Record<string, unknown>, rawInput: str
     };
   }
 
+  const paragraphSentences = Array.isArray(parsed.paragraphSentences)
+    ? parsed.paragraphSentences
+        .map((entry) => {
+          if (typeof entry === 'string') {
+            const orig = entry.trim();
+            return orig
+              ? { original: orig, translationVi: '', romanization: '', topikLevel: 1 }
+              : null;
+          }
+          if (!entry || typeof entry !== 'object') return null;
+          const obj = entry as Record<string, unknown>;
+          const original = [obj.original, obj.sentence, obj.text, obj.korean].find(
+            (v): v is string => typeof v === 'string' && v.trim().length > 0
+          );
+          if (!original) return null;
+          return {
+            original: original.trim(),
+            translationVi:
+              typeof obj.translationVi === 'string'
+                ? obj.translationVi
+                : typeof obj.naturalTranslationVi === 'string'
+                  ? obj.naturalTranslationVi
+                  : '',
+            romanization: typeof obj.romanization === 'string' ? obj.romanization : '',
+            topikLevel: typeof obj.topikLevel === 'number' ? obj.topikLevel : 1,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null)
+    : undefined;
+
   return {
     ...parsed,
     id: `an-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -588,6 +657,7 @@ function normalizeAnalysisPayload(parsed: Record<string, unknown>, rawInput: str
         ? parsed.confidence
         : 'medium',
     sentence: sentence ?? undefined,
+    ...(paragraphSentences && paragraphSentences.length > 0 ? { paragraphSentences } : { paragraphSentences: undefined }),
     wordDetail: wordDetail ?? undefined,
     grammarDetail: grammarDetail ?? undefined,
     comparisonDetail: comparisonDetail ?? undefined,
@@ -685,6 +755,19 @@ async function createTextInteraction(options: {
 }
 
 function mapGeminiError(err: unknown): { status: number; message: string } {
+  const code = (err as { code?: string } | null)?.code;
+  if (code === 'JSON_TRUNCATED') {
+    return {
+      status: 502,
+      message: 'Phản hồi AI bị cắt ngang giữa chừng (JSON chưa hoàn chỉnh). Vui lòng thử lại hoặc tách đoạn ngắn hơn.',
+    };
+  }
+  if (code === 'JSON_INVALID' || code === 'JSON_EMPTY') {
+    return {
+      status: 502,
+      message: 'AI trả về dữ liệu chưa đúng định dạng JSON. Vui lòng thử lại.',
+    };
+  }
   const raw = err instanceof Error ? err.message : String(err);
   const lower = raw.toLowerCase();
   if (lower.includes('api_key_invalid') || lower.includes('permission_denied') || lower.includes('403')) {
@@ -740,25 +823,23 @@ async function startServer() {
         return;
       }
 
-      const interaction = await createTextInteraction({
+      const parsed = await requestParsedJsonWithRetry({
         models: ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
         input: `Hãy phân tích chuyên sâu nội dung sau đây và chỉ trả về JSON hợp lệ:\n\n${text}`,
         system_instruction: ANALYZE_SYSTEM_INSTRUCTION,
         thinking_level: 'low',
-        // Omit nested schema constraint so Gemini never exceeds serving state limits
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-        },
+        validate: (d) =>
+          Boolean(
+            d.sentence ||
+              d.wordDetail ||
+              d.grammarDetail ||
+              d.comparisonDetail ||
+              Array.isArray(d.paragraphSentences) ||
+              Array.isArray(d.vocabularyList) ||
+              Array.isArray(d.grammarList) ||
+              typeof d.generalExplanationVi === 'string'
+          ),
       });
-
-      const rawJson = interaction.output_text?.trim();
-      if (!rawJson) {
-        res.status(502).json({ error: 'AI không trả về dữ liệu phân tích. Vui lòng thử lại.' });
-        return;
-      }
-
-      const parsed = extractJsonObject(rawJson);
       const normalized = {
         ...normalizeAnalysisPayload(parsed, text),
         tier: 'deep',
@@ -780,10 +861,10 @@ async function startServer() {
         res.status(400).json({ error: 'Vui lòng nhập nội dung tiếng Hàn cần phân tích.' });
         return;
       }
-      if (text.length > 3500) {
+      if (text.length > 24000) {
         res.status(400).json({
           error:
-            'Nội dung vượt quá giới hạn 3.500 ký tự mỗi lượt phân tích cấu trúc. Vui lòng tách nhỏ đoạn văn để hệ thống không bỏ sót câu nào.',
+            'Nội dung vượt quá giới hạn an toàn 24.000 ký tự. Vui lòng tách thành từng đoạn ngắn hơn để hệ thống phân tích đầy đủ mà không bỏ sót câu.',
         });
         return;
       }
@@ -794,24 +875,22 @@ async function startServer() {
         return;
       }
 
-      const interaction = await createTextInteraction({
+      const parsed = await requestParsedJsonWithRetry({
         models: ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-4-hydrogen'],
         input: `Phân tích cấu trúc Tầng 1 (nhanh, gọn, không tạo ví dụ dài) cho nội dung tiếng Hàn sau và CHỈ trả về JSON hợp lệ:\n\n${text}`,
         system_instruction: ANALYZE_STRUCTURE_SYSTEM_INSTRUCTION,
         thinking_level: 'low',
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-        },
+        validate: (d) =>
+          Boolean(
+            d.sentence ||
+              d.wordDetail ||
+              d.grammarDetail ||
+              d.comparisonDetail ||
+              (Array.isArray(d.paragraphSentences) && d.paragraphSentences.length > 0) ||
+              (Array.isArray(d.vocabularyList) && d.vocabularyList.length > 0) ||
+              (Array.isArray(d.grammarList) && d.grammarList.length > 0)
+          ),
       });
-
-      const rawJson = interaction.output_text?.trim();
-      if (!rawJson) {
-        res.status(502).json({ error: 'AI không trả về cấu trúc phân tích. Vui lòng thử lại.' });
-        return;
-      }
-
-      const parsed = extractJsonObject(rawJson);
       const normalized = {
         ...normalizeAnalysisPayload(parsed, text),
         tier: 'structural',
@@ -820,6 +899,71 @@ async function startServer() {
       res.json(normalized);
     } catch (err) {
       console.error('Error in /api/analyze-structure:', err);
+      const mapped = mapGeminiError(err);
+      res.status(mapped.status).json({ error: mapped.message });
+    }
+  });
+
+  // ---------------- TIER 1B: SINGLE-CLAUSE STRUCTURAL ANALYSIS (WITH FULL-SENTENCE CONTEXT) ----------------
+  app.post('/api/analyze-clause', async (req: Request, res: Response) => {
+    try {
+      const clauseText = typeof req.body?.clause === 'string' ? req.body.clause.trim() : '';
+      const fullContext =
+        typeof req.body?.fullSentenceContext === 'string'
+          ? req.body.fullSentenceContext.trim().slice(0, 6000)
+          : clauseText;
+      const clauseIndex = Number.isFinite(Number(req.body?.clauseIndex))
+        ? Number(req.body.clauseIndex)
+        : 0;
+      const totalClauses = Number.isFinite(Number(req.body?.totalClauses))
+        ? Number(req.body.totalClauses)
+        : 1;
+
+      if (!clauseText) {
+        res.status(400).json({ error: 'Thiếu nội dung mệnh đề cần phân tích.' });
+        return;
+      }
+      if (clauseText.length > 3500) {
+        res.status(400).json({
+          error: 'Một mệnh đề quá dài (trên 3.500 ký tự). Vui lòng tách thêm dấu câu hoặc rút gọn.',
+        });
+        return;
+      }
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: 'Máy chủ chưa được cấu hình GEMINI_API_KEY. Vui lòng kiểm tra mục Settings > Secrets.',
+        });
+        return;
+      }
+
+      const prompt = [
+        `Phân tích cấu trúc Tầng 1 CHỈ cho mệnh đề số ${clauseIndex + 1}/${totalClauses} dưới đây (dựa vào ngữ cảnh toàn câu nhưng CHỈ tách morphemes và parseTree cho đúng mệnh đề mục tiêu).`,
+        `KHÔNG tạo ví dụ dài, KHÔNG bỏ sót hình vị nào trong mệnh đề mục tiêu.`,
+        `\nNgữ cảnh toàn câu:\n${fullContext}`,
+        `\nMệnh đề mục tiêu cần phân tích:\n${clauseText}`,
+        `\nCHỈ trả về JSON hợp lệ với contentType: "sentence".`,
+      ].join('\n');
+
+      const parsed = await requestParsedJsonWithRetry({
+        models: ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-4-hydrogen'],
+        input: prompt,
+        system_instruction: ANALYZE_STRUCTURE_SYSTEM_INSTRUCTION,
+        thinking_level: 'low',
+        validate: (d) =>
+          Boolean(
+            d.sentence &&
+              typeof d.sentence === 'object' &&
+              Array.isArray((d.sentence as Record<string, unknown>).morphemes)
+          ),
+      });
+      const normalized = {
+        ...normalizeAnalysisPayload(parsed, clauseText),
+        tier: 'structural',
+        deepAnalyzed: false,
+      };
+      res.json(normalized);
+    } catch (err) {
+      console.error('Error in /api/analyze-clause:', err);
       const mapped = mapGeminiError(err);
       res.status(mapped.status).json({ error: mapped.message });
     }

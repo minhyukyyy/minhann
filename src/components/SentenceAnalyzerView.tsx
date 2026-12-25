@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bookmark, BookmarkCheck, History, Layers, Loader2, RefreshCw, Sparkles, Volume2, X } from 'lucide-react';
+import { AlertTriangle, Bookmark, BookmarkCheck, Layers, Loader2, RefreshCw, Sparkles, Volume2, X } from 'lucide-react';
 import {
   AnalysisResult,
   AnalyzerSubTab,
@@ -16,6 +16,7 @@ import { speakKorean } from '../utils/tts';
 import { ParseTreeViewer } from './ParseTreeViewer';
 import { WordAnalyzerView } from './WordAnalyzerView';
 import { GrammarAnalyzerView } from './GrammarAnalyzerView';
+import { KnowledgeStatusBadge } from './KnowledgeStatusBadge';
 
 interface SentenceAnalyzerViewProps {
   result: AnalysisResult;
@@ -31,7 +32,7 @@ interface SentenceAnalyzerViewProps {
   onAnalyzeParagraphSentence?: (text: string) => void;
   onDeepAnalyzeAll?: () => void;
   onReanalyzeFresh?: (text: string) => void;
-  onViewHistory?: (item: ArchiveItem) => void;
+  onRetryFailedClauses?: () => void;
   isDeepAnalyzing?: boolean;
   onSubTabChange?: (tab: AnalyzerSubTab) => void;
 }
@@ -50,7 +51,7 @@ export function SentenceAnalyzerView({
   onAnalyzeParagraphSentence,
   onDeepAnalyzeAll,
   onReanalyzeFresh,
-  onViewHistory,
+  onRetryFailedClauses,
   isDeepAnalyzing,
   onSubTabChange,
 }: SentenceAnalyzerViewProps) {
@@ -227,7 +228,7 @@ export function SentenceAnalyzerView({
   };
 
   const tabs: { id: AnalyzerSubTab; label: string }[] = [
-    { id: 'overview', label: 'Tổng quan & Cây cú pháp' },
+    { id: 'overview', label: 'Tổng quan' },
     { id: 'words', label: `Hình vị (${sentence.morphemes.length})` },
     { id: 'grammar', label: `Ngữ pháp (${result.grammarList.length})` },
   ];
@@ -362,17 +363,6 @@ export function SentenceAnalyzerView({
                 Phân tích lại
               </button>
             )}
-            {sentenceDupStatus.state === 'exact' && onViewHistory && (
-              <button
-                type="button"
-                onClick={() => onViewHistory(sentenceDupStatus.existing)}
-                title={`Xem lịch sử phiên bản (v${sentenceDupStatus.existing.currentVersion || 1})`}
-                className="inline-flex items-center gap-1 rounded-full border border-[#EBD8C3] bg-[#FFFDF9] px-3 py-2 text-xs font-bold text-[#6B4F3E] hover:bg-[#F9E5CC]/60 whitespace-nowrap shrink-0 dark:border-[#523E33] dark:bg-[#3A2C24] dark:text-[#E8D4C2]"
-              >
-                <History className="h-3.5 w-3.5" />
-                v{sentenceDupStatus.existing.currentVersion || 1}
-              </button>
-            )}
             {sentenceDupStatus.state === 'exact' ? (
               <button
                 type="button"
@@ -397,6 +387,33 @@ export function SentenceAnalyzerView({
         </div>
       </div>
 
+      {/* Partial clause failure retry banner */}
+      {result.failedClauses && result.failedClauses.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E8755B]/50 bg-[#FFCCCC]/35 p-4 text-xs dark:border-[#E8755B]/45 dark:bg-[#E8755B]/18">
+          <div className="flex min-w-0 flex-1 items-start gap-2.5 text-[#7A2A1E] dark:text-[#FFD2CC]">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>
+              <p className="font-extrabold">
+                Còn {result.failedClauses.length} mệnh đề chưa phân tích xong (kết quả chưa được lưu cache).
+              </p>
+              <p className="mt-0.5 text-[#5C3A33] dark:text-[#E8D4C2]">
+                Các phần đã hoàn tất vẫn được giữ nguyên. Nhấn thử lại để chỉ phân tích lại mệnh đề lỗi.
+              </p>
+            </div>
+          </div>
+          {onRetryFailedClauses && (
+            <button
+              type="button"
+              onClick={onRetryFailedClauses}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#DD5A28] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#C74B1C] dark:bg-[#FFB76D] dark:text-[#2E1E14]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Thử lại phần lỗi
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Ambiguity or Confidence disclosure */}
       {result.ambiguities && result.ambiguities.length > 0 && (
         <div className="rounded-2xl border border-[#D8B69B]/60 bg-[#F9E5CC]/45 p-4 text-xs dark:border-[#523E33] dark:bg-[#3A2C24]">
@@ -420,8 +437,10 @@ export function SentenceAnalyzerView({
             Các câu trong đoạn văn ({result.paragraphSentences.length} câu)
           </h3>
           <div className="mt-3 divide-y divide-dashed divide-[#EBD8C3] dark:divide-[#523E33]">
-            {result.paragraphSentences.map((ps, idx) => (
-              <div key={idx} className="flex flex-wrap items-start justify-between gap-3 py-2.5">
+            {result.paragraphSentences
+              .filter((ps): ps is NonNullable<typeof ps> => Boolean(ps && typeof ps.original === 'string' && ps.original.trim()))
+              .map((ps, idx) => (
+              <div key={`${idx}-${ps.original.slice(0, 12)}`} className="flex flex-wrap items-start justify-between gap-3 py-2.5">
                 <div className="min-w-0 flex-1">
                   <div className="font-korean text-sm font-bold text-[#4E3629] dark:text-[#FDF3E7]">
                     {ps.original}
@@ -530,21 +549,7 @@ export function SentenceAnalyzerView({
                               <span className="font-korean text-lg font-bold text-[#4E3629] dark:text-[#FDF3E7]">
                                 {w.dictionaryForm}
                               </span>
-                              {knowledge.status === 'saved_deep' && (
-                                <span className="rounded-full bg-[#B2D0B5]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#315236] dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]">
-                                  Đã lưu (Sâu)
-                                </span>
-                              )}
-                              {knowledge.status === 'saved_basic' && (
-                                <span className="rounded-full bg-[#FFDB7B]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#734A08] dark:bg-[#EAAF3E]/25 dark:text-[#FFE099]">
-                                  Đã lưu (Cơ bản)
-                                </span>
-                              )}
-                              {knowledge.status === 'new' && (
-                                <span className="rounded-full bg-[#C8E4E8]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#2D4F5C] dark:bg-[#6C909E]/25 dark:text-[#C8E4E8]">
-                                  Mới
-                                </span>
-                              )}
+                              <KnowledgeStatusBadge status={knowledge.status} />
                             </div>
                             <div className="mt-0.5 text-xs font-semibold text-[#735343] dark:text-[#D8BFA9]">
                               {w.posLabelVi} · TOPIK {w.topikLevel}
@@ -717,21 +722,7 @@ export function SentenceAnalyzerView({
                       <div>
                         <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[#735343] dark:text-[#D8BFA9]">
                           <span>{g.name} · TOPIK {g.topikLevel}</span>
-                          {knowledge.status === 'saved_deep' && (
-                            <span className="rounded-full bg-[#B2D0B5]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#315236] dark:bg-[#9FAF64]/28 dark:text-[#D4E69E]">
-                              Đã lưu (Sâu)
-                            </span>
-                          )}
-                          {knowledge.status === 'saved_basic' && (
-                            <span className="rounded-full bg-[#FFDB7B]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#734A08] dark:bg-[#EAAF3E]/25 dark:text-[#FFE099]">
-                              Đã lưu (Cơ bản)
-                            </span>
-                          )}
-                          {knowledge.status === 'new' && (
-                            <span className="rounded-full bg-[#C8E4E8]/55 px-2 py-0.5 text-[10px] font-extrabold text-[#2D4F5C] dark:bg-[#6C909E]/25 dark:text-[#C8E4E8]">
-                              Mới
-                            </span>
-                          )}
+                          <KnowledgeStatusBadge status={knowledge.status} />
                         </div>
                         <h4 className="font-korean mt-0.5 text-lg font-bold text-[#4E3629] dark:text-[#FDF3E7]">
                           {g.pattern}

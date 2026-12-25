@@ -362,8 +362,12 @@ export function normalizeArchiveItem(item: ArchiveItem): ArchiveItem {
   const legacySenseMatch = item.canonicalKey?.match(/#sense-([^#\s]+)$/i);
   const senseId = item.senseId || (legacySenseMatch ? `sense-${legacySenseMatch[1]}` : undefined);
   const canonicalKey = buildCanonicalKey(item.category, item.dictionaryForm || item.korean);
+  const { currentVersion: _cv, lastRevisionId: _lr, ...rest } = item as ArchiveItem & {
+    currentVersion?: unknown;
+    lastRevisionId?: unknown;
+  };
   return {
-    ...item,
+    ...rest,
     canonicalKey,
     senseId,
     ...cleanSnapshots,
@@ -566,5 +570,243 @@ export function computePartialCoverage(
     savedGrammar,
     wordStatuses,
     grammarStatuses,
+  };
+}
+
+/**
+ * Merges two example lists while deduplicating by normalized Korean sentence text.
+ */
+export function mergeDeduplicatedExamples(
+  existing: ExampleSentence[],
+  incoming: ExampleSentence[]
+): ExampleSentence[] {
+  const seen = new Set(
+    existing.map((ex) => ex.korean.replace(/\s+/g, '').replace(/[.!?。！？]/g, ''))
+  );
+  const merged = [...existing];
+  for (const ex of incoming) {
+    const norm = ex.korean.replace(/\s+/g, '').replace(/[.!?。！？]/g, '');
+    if (norm && !seen.has(norm)) {
+      merged.push(ex);
+      seen.add(norm);
+    }
+  }
+  return merged;
+}
+
+/**
+ * Auto-classifies folder name from category + topic so new saves need zero manual form entry.
+ */
+export function autoClassifyFolder(category: ArchiveCategory, topic?: string): string {
+  if (category === 'grammar') return 'Ngữ pháp';
+  if (category === 'sentence') return 'Câu mẫu trọng tâm';
+  if (category === 'comparison') return 'So sánh ngữ pháp';
+  if (category === 'phrase') return 'Cụm từ & Thành ngữ';
+  const cleanTopic = (topic ?? '').trim();
+  if (cleanTopic && cleanTopic.toLowerCase() !== 'chung' && cleanTopic.toLowerCase() !== 'từ vựng') {
+    return cleanTopic;
+  }
+  return 'Từ vựng TOPIK';
+}
+
+/**
+ * Builds auto tags from TOPIK level and topic.
+ */
+export function buildAutoTags(topikLevel: number, topic?: string): string[] {
+  const tags = [`topik-${Math.min(6, Math.max(1, Math.round(topikLevel || 1)))}`];
+  const cleanTopic = (topic ?? '').trim().toLowerCase();
+  if (cleanTopic && cleanTopic !== 'chung' && cleanTopic !== 'từ vựng' && cleanTopic !== 'ngữ pháp') {
+    const slug = cleanTopic
+      .replace(/đ/g, 'd')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9\s-]/g, '')
+      .trim()
+      .replace(/\s+/g, '-')
+      .slice(0, 32);
+    if (slug && !tags.includes(slug)) {
+      tags.push(slug);
+    }
+  }
+  return tags;
+}
+
+/**
+ * Builds a complete ArchiveItem from a SaveModalDraft with zero manual user input:
+ * - auto folder
+ * - auto tags (TOPIK + topic)
+ * - default importance = 1 (Bình thường)
+ * - empty notes
+ * - sanitized snapshot strictly matching category
+ */
+export function buildAutoArchiveItemFromDraft(
+  draft: {
+    category: ArchiveCategory;
+    title: string;
+    korean: string;
+    dictionaryForm: string;
+    meaningVi: string;
+    meaningEn?: string;
+    romanization?: string;
+    pronunciation?: string;
+    explanationVi: string;
+    topikLevel: number;
+    topic: string;
+    examples: ExampleSentence[];
+    wordSnapshot?: WordAnalysisItem;
+    grammarSnapshot?: GrammarAnalysisItem;
+    sentenceSnapshot?: AnalysisResult;
+    comparisonSnapshot?: ComparisonAnalysis;
+    senseId?: string;
+  },
+  srs: ArchiveItem['srs'],
+  options?: { id?: string; timestamp?: number; senseId?: string; archiveForLinks?: ArchiveItem[] }
+): ArchiveItem {
+  const now = options?.timestamp ?? Date.now();
+  const baseCanonical = buildCanonicalKey(draft.category, draft.dictionaryForm || draft.korean);
+  const cleanSnapshots = sanitizeSnapshotsForCategory(draft.category, {
+    wordSnapshot: draft.wordSnapshot,
+    grammarSnapshot: draft.grammarSnapshot,
+    sentenceSnapshot: draft.sentenceSnapshot,
+    comparisonSnapshot: draft.comparisonSnapshot,
+  });
+
+  // Build linkedKnowledgeRefs for sentence items so saved sentences reference canonical Archive items
+  let linkedKnowledgeRefs: ArchiveItem['linkedKnowledgeRefs'] | undefined;
+  if (draft.category === 'sentence' && draft.sentenceSnapshot && options?.archiveForLinks) {
+    const refs: NonNullable<ArchiveItem['linkedKnowledgeRefs']> = [];
+    const seen = new Set<string>();
+    for (const w of draft.sentenceSnapshot.vocabularyList || []) {
+      const k = buildCanonicalKey('vocabulary', w.dictionaryForm || w.word);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const match = lookupArchiveKnowledge(options.archiveForLinks, {
+        category: 'vocabulary',
+        form: w.dictionaryForm || w.word,
+        meaningVi: w.meaningVi,
+      });
+      refs.push({
+        canonicalKey: k,
+        category: 'vocabulary',
+        senseId: match.item?.senseId,
+        archiveItemId: match.item?.id,
+      });
+    }
+    for (const g of draft.sentenceSnapshot.grammarList || []) {
+      const k = buildCanonicalKey('grammar', g.canonicalPattern || g.pattern);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const match = lookupArchiveKnowledge(options.archiveForLinks, {
+        category: 'grammar',
+        form: g.canonicalPattern || g.pattern,
+        meaningVi: g.meaningVi,
+      });
+      refs.push({
+        canonicalKey: k,
+        category: 'grammar',
+        senseId: match.item?.senseId,
+        archiveItemId: match.item?.id,
+      });
+    }
+    if (refs.length > 0) {
+      linkedKnowledgeRefs = refs.slice(0, 100);
+    }
+  }
+
+  return {
+    id: options?.id ?? `arch-${now}-${Math.random().toString(36).slice(2, 7)}`,
+    canonicalKey: baseCanonical,
+    senseId: options?.senseId ?? draft.senseId,
+    category: draft.category,
+    title: (draft.title || draft.dictionaryForm || draft.korean).trim(),
+    korean: draft.korean,
+    dictionaryForm: draft.dictionaryForm || draft.korean,
+    meaningVi: (draft.meaningVi || '—').trim(),
+    meaningEn: draft.meaningEn,
+    romanization: draft.romanization,
+    pronunciation: draft.pronunciation,
+    explanationVi: draft.explanationVi || '',
+    topikLevel: Math.min(6, Math.max(1, Math.round(draft.topikLevel || 1))),
+    topic: draft.topic || 'Chung',
+    folder: autoClassifyFolder(draft.category, draft.topic),
+    tags: buildAutoTags(draft.topikLevel || 1, draft.topic),
+    importance: 1, // Default: Bình thường
+    notes: '',
+    examples: Array.isArray(draft.examples) ? draft.examples : [],
+    ...cleanSnapshots,
+    ...(linkedKnowledgeRefs ? { linkedKnowledgeRefs } : {}),
+    srs,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/**
+ * Resolves vocabulary & grammar entries inside a sentence AnalysisResult dynamically
+ * against the live Archive so saved sentences always reflect updated canonical knowledge
+ * without mutating the original sentence structure.
+ */
+export function resolveLinkedSentenceKnowledge(
+  result: AnalysisResult,
+  archive: ArchiveItem[]
+): { result: AnalysisResult; reusedCount: number } {
+  let reusedCount = 0;
+
+  const vocabularyList = (result.vocabularyList || []).map((w) => {
+    const lookup = lookupArchiveKnowledge(archive, {
+      category: 'vocabulary',
+      form: w.dictionaryForm || w.word,
+      meaningVi: w.meaningInContextVi || w.meaningVi,
+    });
+    if (!lookup.item) return w;
+    if (lookup.status === 'saved_deep' && lookup.item.wordSnapshot) {
+      reusedCount += 1;
+      return {
+        ...lookup.item.wordSnapshot,
+        id: w.id,
+        word: w.word || lookup.item.wordSnapshot.word,
+        meaningInContextVi: w.meaningInContextVi || lookup.item.wordSnapshot.meaningInContextVi,
+      };
+    }
+    reusedCount += 1;
+    return {
+      ...w,
+      meaningVi: w.meaningVi || lookup.item.meaningVi,
+      detailedExplanationVi: w.detailedExplanationVi || lookup.item.explanationVi,
+      examples: w.examples?.length ? w.examples : lookup.item.examples,
+    };
+  });
+
+  const grammarList = (result.grammarList || []).map((g) => {
+    const lookup = lookupArchiveKnowledge(archive, {
+      category: 'grammar',
+      form: g.canonicalPattern || g.pattern,
+      meaningVi: g.meaningVi,
+    });
+    if (!lookup.item) return g;
+    if (lookup.status === 'saved_deep' && lookup.item.grammarSnapshot) {
+      reusedCount += 1;
+      return {
+        ...lookup.item.grammarSnapshot,
+        id: g.id,
+      };
+    }
+    reusedCount += 1;
+    return {
+      ...g,
+      meaningVi: g.meaningVi || lookup.item.meaningVi,
+      usageVi: g.usageVi || lookup.item.explanationVi,
+      examples: g.examples?.length ? g.examples : lookup.item.examples,
+    };
+  });
+
+  return {
+    result: {
+      ...result,
+      vocabularyList,
+      grammarList,
+      reusedFromArchive: reusedCount > 0 || result.reusedFromArchive,
+    },
+    reusedCount,
   };
 }
